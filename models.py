@@ -50,6 +50,12 @@ class MembershipStatus(str, Enum):
     rejected = "rejected"
 
 
+# Statuts qui coupent l'accès d'un compte à sa structure.
+BLOCKED_MEMBERSHIP_STATUSES = frozenset(
+    {MembershipStatus.pending, MembershipStatus.rejected}
+)
+
+
 class CatererStructureType(str, Enum):
     ESAT = "ESAT"
     EA = "EA"

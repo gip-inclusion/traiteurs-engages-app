@@ -471,3 +471,52 @@ def test_message_received_truncates_long_body(app, session, captured_emails):
     # Tronqué à 500 caractères + ellipse, donc pas les 800 caractères complets.
     assert "x" * 800 not in html
     assert "…" in html
+
+
+def _add_user(session, *, role, company_id, status):
+    from models import User
+
+    u = User(
+        email=f"v13-{uuid.uuid4().hex[:8]}@test.local",
+        password_hash="x",
+        first_name="V",
+        last_name="Treize",
+        role=role,
+        company_id=company_id,
+        membership_status=status,
+    )
+    session.add(u)
+    session.flush()
+    return u
+
+
+def test_quote_received_goes_to_admins_when_requester_has_left(
+    app, session, captured_emails
+):
+    """Un membre retiré ne reçoit plus les devis de
+    ses anciennes demandes ; les administrateurs actifs les reçoivent."""
+    from models import MembershipStatus, QuoteRequest, UserRole
+    from services import email_triggers
+
+    quote, caterer = _seed_transmitted_quote(session)
+    qr = session.get(QuoteRequest, quote.quote_request_id)
+    leaver = _add_user(
+        session,
+        role=UserRole.client_user,
+        company_id=None,
+        status=MembershipStatus.rejected,
+    )
+    admin = _add_user(
+        session,
+        role=UserRole.client_admin,
+        company_id=qr.company_id,
+        status=MembershipStatus.active,
+    )
+    qr.user_id = leaver.id
+    session.flush()
+
+    with app.app_context():
+        email_triggers.quote_received(session, quote=quote, caterer=caterer)
+    recipients = [c["to"] for c in captured_emails]
+    assert leaver.email not in recipients
+    assert admin.email in recipients

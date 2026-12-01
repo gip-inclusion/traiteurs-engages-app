@@ -19,6 +19,7 @@ from models import (
     UserRole,
 )
 from services.email import render_and_send_async
+from services.notifications import company_admin_users, is_active_company_member
 
 
 logger = logging.getLogger(__name__)
@@ -78,25 +79,31 @@ def quote_received(db: Session, *, quote: Quote, caterer: Caterer) -> None:
     if qrc is None or qrc.status != QRCStatus.transmitted_to_client:
         return
     qr = db.get(QuoteRequest, quote.quote_request_id)
-    if qr is None or qr.user_id is None:
+    if qr is None:
         return
-    user = db.get(User, qr.user_id)
-    if user is None or not user.is_active:
-        return
+    requester = db.get(User, qr.user_id) if qr.user_id is not None else None
+    # Un membre retiré de la structure ne reçoit plus les devis de ses
+    # anciennes demandes : ses administrateurs actifs les reçoivent à sa
+    # place.
+    if is_active_company_member(requester, qr.company_id):
+        recipients = [requester]
+    else:
+        recipients = company_admin_users(db, qr.company_id)
 
     cta_url = f"{config.BASE_URL}/client/requests/{qr.id}"
-    render_and_send_async(
-        to=user.email,
-        subject="Vous avez reçu un devis",
-        template_name="quote_received",
-        user=user,
-        caterer=caterer,
-        event_date=qr.event_date,
-        total_amount_ht=quote.total_amount_ht,
-        amount_per_person=quote.amount_per_person,
-        valid_until=quote.valid_until,
-        cta_url=cta_url,
-    )
+    for user in recipients:
+        render_and_send_async(
+            to=user.email,
+            subject="Vous avez reçu un devis",
+            template_name="quote_received",
+            user=user,
+            caterer=caterer,
+            event_date=qr.event_date,
+            total_amount_ht=quote.total_amount_ht,
+            amount_per_person=quote.amount_per_person,
+            valid_until=quote.valid_until,
+            cta_url=cta_url,
+        )
 
 
 @_safe("order_revision_received")
