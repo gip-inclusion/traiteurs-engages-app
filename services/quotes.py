@@ -22,6 +22,10 @@ MAX_DESCRIPTION_LEN = 1000
 QUANTITY_STEP = Decimal("0.001")
 UNIT_PRICE_STEP = CENT
 
+# Sections affichées par l'éditeur, l'aperçu et le PDF : une ligne hors de
+# ces sections compterait dans les totaux sans apparaître au client.
+QUOTE_SECTIONS = ("principal", "boissons", "extras")
+
 
 def _parse_finite_decimal(raw, field: str) -> Decimal:
     try:
@@ -56,6 +60,9 @@ def lines_from_dicts(line_dicts: list[dict]) -> list[QuoteLine]:
             raise ValueError(
                 f"line {i}: tva_rate {tva_rate} not in {sorted(LEGAL_TVA_RATES)}"
             )
+        section = str(d.get("section") or "principal")
+        if section not in QUOTE_SECTIONS:
+            raise ValueError(f"line {i}: unknown section {section[:50]!r}")
         description = d.get("description") or None
         if description is not None and len(description) > MAX_DESCRIPTION_LEN:
             raise ValueError(
@@ -65,7 +72,7 @@ def lines_from_dicts(line_dicts: list[dict]) -> list[QuoteLine]:
         result.append(
             QuoteLine(
                 position=i,
-                section=str(d.get("section") or "principal")[:50],
+                section=section,
                 description=description,
                 quantity=quantity,
                 unit_price_ht=unit_price_ht,
