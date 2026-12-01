@@ -3,7 +3,7 @@ import hashlib
 import secrets
 
 from flask import flash, g, redirect, render_template, url_for
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from blueprints.client._helpers import own_service_id
 from blueprints.middleware import login_required, role_required
@@ -15,11 +15,26 @@ from blueprints.scoping import (
 from database import get_db
 from extensions import limiter
 from forms.client import EmployeeForm, ServiceForm
-from models import Company, CompanyEmployee, CompanyService, MembershipStatus, User
+from models import (
+    Company,
+    CompanyEmployee,
+    CompanyService,
+    MembershipStatus,
+    QuoteRequest,
+    QuoteRequestStatus,
+    User,
+)
 from services.notifications import notify
 from services.password_reset import revoke_all_sessions
 
 INVITE_TOKEN_TTL_DAYS = 7
+
+_OPEN_REQUEST_STATUSES = (
+    QuoteRequestStatus.draft,
+    QuoteRequestStatus.pending_review,
+    QuoteRequestStatus.approved,
+    QuoteRequestStatus.sent_to_caterers,
+)
 
 
 def _hash_invite_token(raw: str) -> str:
@@ -207,6 +222,18 @@ def register(bp):
                 target.membership_status = MembershipStatus.rejected
                 target.company_id = None
                 revoke_all_sessions(db, target)
+                # Les demandes encore ouvertes du membre passent à
+                # l'administrateur qui le retire, qui en reçoit désormais
+                # les devis et les notifications.
+                db.execute(
+                    update(QuoteRequest)
+                    .where(
+                        QuoteRequest.company_id == user.company_id,
+                        QuoteRequest.user_id == target.id,
+                        QuoteRequest.status.in_(_OPEN_REQUEST_STATUSES),
+                    )
+                    .values(user_id=user.id)
+                )
         db.delete(employee)
         db.commit()
         flash("Employe supprime.", "success")

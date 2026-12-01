@@ -755,3 +755,48 @@ def test_client_user_cannot_load_other_users_request_detail(client, login):
     assert resp.status_code == 404, (
         f"client_user must 404 on a colleague's QR; got {resp.status_code}"
     )
+
+
+def test_removing_a_member_hands_open_requests_to_the_admin(client, login):
+    """Les demandes ouvertes d'un membre retiré
+    passent à l'administrateur qui le retire."""
+    from database import session_factory
+    from models import QuoteRequest, QuoteRequestStatus
+
+    leaver_id = _create_throwaway_acme_user(email_prefix="v13-leaver")
+    open_id = _seed_quote_request(leaver_id)
+    s = session_factory()
+    try:
+        done = QuoteRequest(
+            company_id=_acme_id(),
+            user_id=leaver_id,
+            guest_count=5,
+            status=QuoteRequestStatus.completed,
+            event_address="1 rue Test",
+            event_city="Paris",
+            event_zip_code="75001",
+            event_date=_dt.date.today() + _dt.timedelta(days=30),
+        )
+        s.add(done)
+        s.commit()
+        done_id = done.id
+    finally:
+        s.close()
+    row_id = _ensure_employee("v13-leaver-card@test.local", user_id=leaver_id)
+    try:
+        login("alice@test.local")
+        client.post(f"/client/team/employees/{row_id}/delete")
+        s = session_factory()
+        try:
+            assert s.get(QuoteRequest, open_id).user_id == _alice_id()
+            assert s.get(QuoteRequest, done_id).user_id == leaver_id
+            s.execute(
+                QuoteRequest.__table__.delete().where(
+                    QuoteRequest.id.in_([open_id, done_id])
+                )
+            )
+            s.commit()
+        finally:
+            s.close()
+    finally:
+        _cleanup_user(leaver_id)
