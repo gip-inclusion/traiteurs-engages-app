@@ -109,3 +109,37 @@ def test_overlong_description_is_rejected():
                 }
             ]
         )
+
+
+def _line(**overrides):
+    line = {
+        "section": "principal",
+        "description": "x",
+        "quantity": 1,
+        "unit_price_ht": 10,
+        "tva_rate": 10,
+    }
+    line.update(overrides)
+    return line
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"quantity": 10000, "unit_price_ht": 0.005}, {"quantity": 0.0005, "unit_price_ht": 100000}],
+    ids=["price-3-decimals", "quantity-4-decimals"],
+)
+def test_values_finer_than_stored_precision_are_rejected(overrides):
+    """L'arrondi à l'enregistrement faisait grossir
+    les lignes facturées au-delà du total accepté."""
+    from services.quotes import lines_from_dicts
+
+    with pytest.raises(ValueError):
+        lines_from_dicts([_line(**overrides)])
+
+
+def test_values_at_stored_precision_are_kept_exactly():
+    from services.quotes import lines_from_dicts
+
+    (line,) = lines_from_dicts([_line(quantity=12.125, unit_price_ht=3.35)])
+    assert line.quantity == Decimal("12.125")
+    assert line.unit_price_ht == Decimal("3.35")

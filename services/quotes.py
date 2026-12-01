@@ -16,6 +16,12 @@ MAX_UNIT_PRICE_HT = Decimal("100000")
 MAX_LINE_TOTAL_HT = Decimal("10000000")
 MAX_DESCRIPTION_LEN = 1000
 
+# Précision des colonnes de QuoteLine : une valeur plus fine serait arrondie
+# à l'enregistrement, et le total annoncé au client différerait des lignes
+# facturées.
+QUANTITY_STEP = Decimal("0.001")
+UNIT_PRICE_STEP = CENT
+
 
 def _parse_finite_decimal(raw, field: str) -> Decimal:
     try:
@@ -36,6 +42,10 @@ def lines_from_dicts(line_dicts: list[dict]) -> list[QuoteLine]:
         )
         tva_rate = _parse_finite_decimal(d.get("tva_rate", 10), f"line {i} tva_rate")
 
+        if quantity != quantity.quantize(QUANTITY_STEP):
+            raise ValueError(f"line {i}: quantity has more than 3 decimals")
+        if unit_price_ht != unit_price_ht.quantize(UNIT_PRICE_STEP):
+            raise ValueError(f"line {i}: unit_price_ht has more than 2 decimals")
         if quantity < 0 or quantity > MAX_QUANTITY:
             raise ValueError(f"line {i}: quantity out of range ({quantity})")
         if unit_price_ht < 0 or unit_price_ht > MAX_UNIT_PRICE_HT:
