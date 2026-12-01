@@ -118,6 +118,8 @@ def assert_inert(payloads, payload, *, count=1):
 
 @pytest.mark.parametrize("payload", PAYLOADS)
 def test_welcome_signup_first_name(app, session, brevo_payloads, payload):
+    """La salutation du courriel de bienvenue est fixe,
+    l'adresse n'étant pas encore vérifiée ; le prénom n'y figure pas."""
     from services import email_triggers
 
     alice = seeds._alice(session)
@@ -127,7 +129,9 @@ def test_welcome_signup_first_name(app, session, brevo_payloads, payload):
         email_triggers.welcome_signup(
             alice, role_kind="client", cta_path="/client/settings"
         )
-    assert_inert(brevo_payloads, payload)
+    assert len(brevo_payloads) == 1
+    for field in ("htmlContent", "textContent"):
+        assert OPEN not in brevo_payloads[0][field]
 
 
 @pytest.mark.parametrize("payload", PAYLOADS)
