@@ -207,6 +207,12 @@ def accept_quote(
     if accepted.valid_until and accepted.valid_until < datetime.date.today():
         raise QuoteExpired
 
+    # Un traiteur suspendu ne reçoit plus de commande, même sur un devis
+    # envoyé avant sa suspension.
+    caterer = db.get(Caterer, accepted.caterer_id)
+    if caterer is None or not caterer.is_validated:
+        raise QuoteNotAvailable
+
     accepted.status = QuoteStatus.accepted
 
     others = (

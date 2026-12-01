@@ -972,3 +972,58 @@ def test_invoice_goes_to_an_active_admin_once_the_acceptor_has_left(
     with pytest.raises(_StopBeforeStripe):
         stripe_service.create_invoice_for_order(session, order)
     assert billed and billed[0].id == admin.id
+
+
+def _seed_sent_quote_from_own_caterer(s):
+    from sqlalchemy import select
+
+    acme = s.scalar(select(Company).where(Company.siret == "12345678901234"))
+    alice = s.scalar(select(User).where(User.email == "alice@test.local"))
+    caterer = Caterer(
+        name=f"Suspended {uuid.uuid4().hex[:6]}",
+        siret=f"44{uuid.uuid4().hex[:12]}",
+        structure_type=CatererStructureType.ESAT,
+        invoice_prefix=f"S{uuid.uuid4().hex[:5]}",
+        is_validated=True,
+    )
+    s.add(caterer)
+    s.flush()
+    qr = QuoteRequest(
+        company_id=acme.id,
+        user_id=alice.id,
+        guest_count=20,
+        status=QuoteRequestStatus.sent_to_caterers,
+        event_address="1 rue Test",
+        event_city="Paris",
+        event_zip_code="75001",
+        event_date=_dt.date.today() + _dt.timedelta(days=30),
+    )
+    s.add(qr)
+    s.flush()
+    quote = Quote(
+        quote_request_id=qr.id,
+        caterer_id=caterer.id,
+        reference=f"DEVIS-SUS-{uuid.uuid4().hex[:8]}",
+        total_amount_ht=Decimal("500"),
+        status=QuoteStatus.sent,
+    )
+    s.add(quote)
+    s.flush()
+    return qr, quote, caterer, alice
+
+
+def test_accept_quote_refused_once_the_caterer_is_suspended(session):
+    """Pas de commande avec un traiteur suspendu."""
+    from sqlalchemy import func, select
+
+    qr, quote, caterer, alice = _seed_sent_quote_from_own_caterer(session)
+    caterer.is_validated = False
+    session.flush()
+
+    with pytest.raises(workflow.QuoteNotAvailable):
+        workflow.accept_quote(session, request_id=qr.id, quote_id=quote.id, user=alice)
+    assert quote.status == QuoteStatus.sent
+    assert (
+        session.scalar(select(func.count(Order.id)).where(Order.quote_id == quote.id))
+        == 0
+    )
