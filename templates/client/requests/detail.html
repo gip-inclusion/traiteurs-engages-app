@@ -301,8 +301,9 @@
             </div>
             <div class="flex items-center justify-between">
               <dt class="text-mute">TTC</dt>
-              {% set ttc = (quote.total_amount_ht | float) * 1.1 %}
-              <dd class="font-bold text-text">{{ "%.2f" | format(ttc) }} EUR</dd>
+              <dd class="font-bold text-text">
+                {% if quote.pdf_preview %}{{ "%.2f" | format(quote.pdf_preview.totals.total_ttc | float) }} EUR{% else %}-{% endif %}
+              </dd>
             </div>
             <div class="flex items-center justify-between">
               <dt class="text-mute">Par personne</dt>
