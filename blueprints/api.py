@@ -348,9 +348,21 @@ def send_message():
     if recipient is None or not recipient.is_active:
         return jsonify({"error": "Destinataire introuvable ou inactif."}), 404
 
+    # Une liste de support vide ne rend plus tous les super_admin joignables :
+    # hors des adresses listées, on ne leur écrit qu'en réponse à un fil
+    # qu'ils ont ouvert.
     recipient_is_support = recipient.role == "super_admin" and (
-        not config.SUPPORT_USER_EMAILS
-        or recipient.email.lower() in config.SUPPORT_USER_EMAILS
+        recipient.email.lower() in config.SUPPORT_USER_EMAILS
+        or (
+            existing is not None
+            and db.scalar(
+                select(Message.id)
+                .where(Message.thread_id == existing)
+                .where(Message.sender_id == recipient_id)
+                .limit(1)
+            )
+            is not None
+        )
     )
     if not is_admin and not recipient_is_support:
         if recipient.role == "super_admin":
