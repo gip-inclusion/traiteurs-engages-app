@@ -407,3 +407,65 @@ def test_client_cannot_address_a_non_support_super_admin(client, login):
             s.commit()
         finally:
             s.close()
+
+
+def test_client_cannot_message_a_suspended_caterer(client, login):
+    """Un traiteur suspendu n'est plus joignable par
+    la messagerie, hors de l'équipe, même dans le contexte d'une demande."""
+    from sqlalchemy import select
+
+    from database import session_factory
+    from models import Caterer, QRCStatus, QuoteRequest, QuoteRequestCaterer
+
+    s = session_factory()
+    try:
+        cook_id = _user_id(s, "cook@test.local")
+        caterer = s.scalar(select(Caterer).where(Caterer.siret == "98765432109876"))
+        qr_id = _seed_qr_for_alice(s)
+        s.add(
+            QuoteRequestCaterer(
+                quote_request_id=qr_id,
+                caterer_id=caterer.id,
+                status=QRCStatus.transmitted_to_client,
+            )
+        )
+        s.commit()
+    finally:
+        s.close()
+
+    def _set_validated(value):
+        s = session_factory()
+        try:
+            c = s.scalar(select(Caterer).where(Caterer.siret == "98765432109876"))
+            c.is_validated = value
+            s.commit()
+        finally:
+            s.close()
+
+    payload = {
+        "recipient_id": str(cook_id),
+        "body": "Toujours dispo ?",
+        "quote_request_id": str(qr_id),
+    }
+    try:
+        login("alice@test.local")
+        r = client.post("/api/messages", json=payload)
+        assert r.status_code == 201, r.data
+
+        _set_validated(False)
+        r = client.post("/api/messages", json=payload)
+        assert r.status_code == 403, r.data
+    finally:
+        _set_validated(True)
+        _wipe_messages()
+        s = session_factory()
+        try:
+            s.execute(
+                QuoteRequestCaterer.__table__.delete().where(
+                    QuoteRequestCaterer.quote_request_id == qr_id
+                )
+            )
+            s.execute(QuoteRequest.__table__.delete().where(QuoteRequest.id == qr_id))
+            s.commit()
+        finally:
+            s.close()

@@ -347,6 +347,13 @@ def send_message():
     recipient = db.get(User, recipient_id)
     if recipient is None or not recipient.is_active:
         return jsonify({"error": "Destinataire introuvable ou inactif."}), 404
+    # Un traiteur suspendu n'est plus joignable que par l'équipe.
+    if (
+        not is_admin
+        and recipient.role == "caterer"
+        and (recipient.caterer is None or not recipient.caterer.is_validated)
+    ):
+        return jsonify({"error": "Destinataire non autorise."}), 403
 
     recipient_is_support = recipient.role == "super_admin" and (
         not config.SUPPORT_USER_EMAILS
