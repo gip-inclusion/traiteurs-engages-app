@@ -15,6 +15,7 @@ from models import (
     Payment,
     PaymentStatus,
 )
+from services.notifications import company_admin_users, is_active_company_member
 from services.quotes import calculate_quote_totals, derive_invoice_reference
 
 _billing_logger = logging.getLogger("app.billing")
@@ -123,10 +124,35 @@ def _create_or_get_tax_rate(percentage: Decimal, description: str) -> str:
     return new_rate.id
 
 
+class InvoiceRecipientUnavailable(Exception):
+    """Aucun membre actif de la structure à qui adresser la facture."""
+
+
+def _invoice_recipient(session, order: Order):
+    """La facture va à la personne qui a accepté le devis tant qu'elle est
+    membre de la structure, sinon au plus ancien administrateur actif."""
+    company_id = order.quote.quote_request.company_id
+    if is_active_company_member(order.client_admin, company_id):
+        return order.client_admin
+    admins = company_admin_users(session, company_id)
+    log_ctx = {"order_id": str(order.id), "company_id": str(company_id)}
+    if not admins:
+        _billing_logger.error(
+            "invoice_recipient_unavailable",
+            extra={"event": "invoice_recipient_unavailable", **log_ctx},
+        )
+        raise InvoiceRecipientUnavailable
+    _billing_logger.warning(
+        "invoice_recipient_reassigned",
+        extra={"event": "invoice_recipient_reassigned", **log_ctx},
+    )
+    return admins[0]
+
+
 def create_invoice_for_order(session, order: Order) -> dict[str, Any]:
     quote = order.quote
     caterer = quote.caterer
-    client_user = order.client_admin
+    client_user = _invoice_recipient(session, order)
 
     line_dicts = [
         {

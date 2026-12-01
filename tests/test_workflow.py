@@ -918,3 +918,57 @@ def test_mark_delivered_unknown_order_raises(session):
 
     with pytest.raises(workflow.OrderNotFound):
         workflow.mark_delivered(session, order_id=uuid.uuid4(), caterer=caterer)
+
+
+class _StopBeforeStripe(Exception):
+    pass
+
+
+def _leaver_and_admin(session, company_id):
+    from models import MembershipStatus
+
+    def _user(role, cid, status):
+        u = User(
+            email=f"v13-{uuid.uuid4().hex[:8]}@test.local",
+            password_hash="x",
+            first_name="V",
+            last_name="Treize",
+            role=role,
+            company_id=cid,
+            membership_status=status,
+        )
+        session.add(u)
+        session.flush()
+        return u
+
+    leaver = _user(UserRole.client_user, None, MembershipStatus.rejected)
+    admin = _user(UserRole.client_admin, company_id, MembershipStatus.active)
+    return leaver, admin
+
+
+def test_invoice_goes_to_an_active_admin_once_the_acceptor_has_left(
+    session, monkeypatch
+):
+    """La facture n'est plus adressée à un membre
+    retiré de la structure."""
+    from sqlalchemy import select
+
+    from services import stripe_service
+
+    order_id, _ = _seed_confirmed_order(session)
+    order = session.scalar(select(Order).where(Order.id == order_id))
+    leaver, admin = _leaver_and_admin(session, order.quote.quote_request.company_id)
+    order.client_admin_id = leaver.id
+    session.flush()
+    session.refresh(order)
+
+    billed = []
+
+    def _capture(_session, user):
+        billed.append(user)
+        raise _StopBeforeStripe
+
+    monkeypatch.setattr(stripe_service, "get_or_create_customer", _capture)
+    with pytest.raises(_StopBeforeStripe):
+        stripe_service.create_invoice_for_order(session, order)
+    assert billed and billed[0].id == admin.id
