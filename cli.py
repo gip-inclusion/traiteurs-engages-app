@@ -13,7 +13,8 @@ from sqlalchemy import select
 
 from blueprints.auth import validate_password
 from database import get_session
-from models import Caterer, MembershipStatus, User, UserRole
+from models import Caterer, Company, MembershipStatus, User, UserRole
+from services.siret import is_valid_siret
 
 
 admin_cli = AppGroup("admin", help="Manage super-admin accounts.")
@@ -120,6 +121,27 @@ def disable_admin(email: str):
             sys.exit(1)
         user.is_active = False
         click.echo(f"Super-admin desactive : {email}")
+
+
+@admin_cli.command(
+    "invalid-sirets",
+    help="List companies and caterers whose SIRET is not 14 ASCII digits (read-only).",
+)
+def list_invalid_sirets():
+    """Repère les structures enregistrées avec un SIRET
+    hors format, par exemple en chiffres pleine chasse (structures jumelles)."""
+    found = False
+    with get_session() as session:
+        for kind, model in (("structure", Company), ("traiteur", Caterer)):
+            rows = session.execute(
+                select(model.id, model.name, model.siret).order_by(model.name)
+            )
+            for id_, name, siret in rows:
+                if not is_valid_siret(siret):
+                    found = True
+                    click.echo(f"  - {kind} {id_} : {name!r}, SIRET {siret!r}")
+    if not found:
+        click.echo("Aucun SIRET hors format.")
 
 
 uploads_cli = AppGroup(

@@ -77,3 +77,30 @@ def test_admin_caterer_form_refuses_a_siret_with_non_ascii_digits(app):
         form = AdminCatererForm()
         assert not form.validate()
         assert "siret" in form.errors
+
+
+def test_cli_lists_structures_with_an_invalid_siret(app):
+    from cli import list_invalid_sirets
+    from database import session_factory
+    from models import Company
+
+    s = session_factory()
+    try:
+        twin = Company(name="Twin Co", siret=LOOKALIKE)
+        s.add(twin)
+        s.commit()
+        twin_id = twin.id
+    finally:
+        s.close()
+    try:
+        result = app.test_cli_runner().invoke(list_invalid_sirets)
+        assert result.exit_code == 0
+        assert str(twin_id) in result.output
+        assert "ACME Test" not in result.output
+    finally:
+        s = session_factory()
+        try:
+            s.execute(Company.__table__.delete().where(Company.id == twin_id))
+            s.commit()
+        finally:
+            s.close()
