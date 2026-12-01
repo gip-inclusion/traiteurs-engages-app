@@ -42,6 +42,38 @@
     </div>
     {% endif %}
 
+    {% if members_without_card %}
+    <div class="mb-8">
+      <div class="bg-white rounded-lg p-6">
+        <h2 class="font-display font-bold text-xl mb-2 flex items-center gap-2 text-text">
+          <i data-lucide="user-x" class="w-[18px] h-[18px] text-danger"></i>
+          Membres sans fiche d'effectif
+        </h2>
+        <p class="text-xs text-mute mb-4">
+          Ces comptes ont accès à l'espace de votre structure sans figurer dans vos effectifs.
+          Retirez ceux que vous ne reconnaissez pas.
+        </p>
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {% for m in members_without_card %}
+          <div class="p-4 rounded-lg border border-soft">
+            <div class="mb-3">
+              <p class="text-sm font-bold text-text">{{ m.first_name }} {{ m.last_name }}</p>
+              <p class="text-xs text-mute">{{ m.email }}</p>
+            </div>
+            {% if m.id != user.id %}
+            <form method="POST" action="{{ url_for('client.team_member_remove', user_id=m.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="w-full rounded-full text-xs font-bold py-2.5 bg-danger text-white"
+                      data-action="confirm-submit" data-confirm="Retirer ce membre de la structure ?">Retirer</button>
+            </form>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
     <!-- Services -->
     <div class="mb-6">
       <div class="bg-white rounded-lg p-6">

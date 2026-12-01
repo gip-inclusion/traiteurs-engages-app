@@ -958,3 +958,62 @@ def test_removing_a_member_is_audited(client, login, was_admin):
             s.close()
     finally:
         _cleanup_user(leaver_id)
+
+
+def test_team_page_lists_and_removes_members_without_a_card(client, login):
+    """Un compte actif sans fiche d'effectif est visible
+    de l'administrateur, qui peut le retirer."""
+    from models import MembershipStatus
+
+    ghost_id = _create_throwaway_acme_user(email_prefix="ghost")
+    try:
+        ghost = _fetch_user(ghost_id)
+        login("alice@test.local")
+        page = client.get("/client/team").get_data(as_text=True)
+        assert ghost.email in page
+        assert f"/client/team/members/{ghost_id}/remove" in page
+
+        resp = client.post(f"/client/team/members/{ghost_id}/remove")
+        assert resp.status_code == 302
+        ghost = _fetch_user(ghost_id)
+        assert ghost.membership_status == MembershipStatus.rejected
+        assert ghost.company_id is None
+        assert ghost.sessions_invalidated_at is not None
+    finally:
+        _cleanup_user(ghost_id)
+
+
+def test_member_removal_is_scoped_to_the_admin_company(client, login):
+    from database import session_factory
+    from models import Company, MembershipStatus
+
+    s = session_factory()
+    try:
+        other = Company(name="Other Co", siret="99970000000001")
+        s.add(other)
+        s.commit()
+        other_id = other.id
+    finally:
+        s.close()
+    outsider_id = _create_throwaway_acme_user(email_prefix="outsider")
+    s = session_factory()
+    try:
+        from models import User
+
+        s.get(User, outsider_id).company_id = other_id
+        s.commit()
+    finally:
+        s.close()
+    try:
+        login("alice@test.local")
+        resp = client.post(f"/client/team/members/{outsider_id}/remove")
+        assert resp.status_code == 404
+        assert _fetch_user(outsider_id).membership_status == MembershipStatus.active
+    finally:
+        _cleanup_user(outsider_id)
+        s = session_factory()
+        try:
+            s.execute(Company.__table__.delete().where(Company.id == other_id))
+            s.commit()
+        finally:
+            s.close()
