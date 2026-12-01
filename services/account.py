@@ -7,14 +7,18 @@ from sqlalchemy import select
 from models import User
 from services.audit import log_admin_action
 from services.password_reset import revoke_all_sessions
+from services.person_names import normalize_person_name, person_name_error
 
 
 def apply_profile_form(db, user, form) -> str | None:
-    first_name = (form.first_name.data or "").strip()
-    last_name = (form.last_name.data or "").strip()
+    first_name = normalize_person_name(form.first_name.data)
+    last_name = normalize_person_name(form.last_name.data)
     new_email = (form.email.data or "").strip().lower()
     if not first_name or not last_name or not new_email:
         return "Prénom, nom et adresse e-mail sont obligatoires."
+    name_error = person_name_error(first_name) or person_name_error(last_name)
+    if name_error:
+        return name_error
 
     user.first_name = first_name
     user.last_name = last_name

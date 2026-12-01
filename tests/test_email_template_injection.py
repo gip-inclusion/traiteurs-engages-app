@@ -288,9 +288,11 @@ def _wipe_signup(email, siret):
         s.close()
 
 
-def test_signup_first_name_is_stored_literally_and_sent_inert(
+def test_signup_refuses_template_syntax_in_first_name(
     app, client, session, brevo_payloads
 ):
+    """Le prénom est contrôlé à l'inscription, une
+    syntaxe de gabarit n'atteint donc ni la base ni un courriel."""
     from sqlalchemy import select
 
     from models import User
@@ -312,14 +314,9 @@ def test_signup_first_name_is_stored_literally_and_sent_inert(
             },
             follow_redirects=False,
         )
-        assert resp.status_code in (302, 303), resp.data[:400]
-
-        created = session.scalar(select(User).where(User.email == email))
-        assert created is not None, "compte non créé"
-        # Le correctif ne touche pas au stockage : la base garde la chaîne brute.
-        assert created.first_name == wrap(payload)
-
-        assert_inert(brevo_payloads, payload)
+        assert resp.status_code == 200
+        assert session.scalar(select(User).where(User.email == email)) is None
+        assert brevo_payloads == []
     finally:
         _wipe_signup(email, siret)
 

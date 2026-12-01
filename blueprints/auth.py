@@ -38,6 +38,7 @@ from services.notifications import (
     super_admin_user_ids,
 )
 from services.password_reset import revoke_all_sessions
+from services.person_names import normalize_person_name, person_name_error
 from services.siret import is_valid_siret
 from services.slugs import generate_invoice_prefix
 from services.terms import current_terms_version, is_terms_accepted
@@ -205,8 +206,8 @@ def signup():
         role = request.form.get("role", "")
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
-        first_name = request.form.get("first_name", "").strip()
-        last_name = request.form.get("last_name", "").strip()
+        first_name = normalize_person_name(request.form.get("first_name"))
+        last_name = normalize_person_name(request.form.get("last_name"))
         phone = request.form.get("phone", "").strip()
         siret = request.form.get("siret", "").strip()
         accept_terms = is_terms_accepted(request.form)
@@ -221,6 +222,11 @@ def signup():
                 "créer un compte.",
                 "error",
             )
+            return render_template("auth/signup.html")
+
+        name_error = person_name_error(first_name) or person_name_error(last_name)
+        if name_error:
+            flash(name_error, "error")
             return render_template("auth/signup.html")
 
         if not is_valid_siret(siret):
