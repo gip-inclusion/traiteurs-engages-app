@@ -520,3 +520,22 @@ def test_quote_received_goes_to_admins_when_requester_has_left(
     recipients = [c["to"] for c in captured_emails]
     assert leaver.email not in recipients
     assert admin.email in recipients
+
+
+def test_message_received_skips_a_member_removed_from_the_company(
+    app, session, captured_emails
+):
+    from models import MembershipStatus, UserRole
+    from services import email_triggers
+
+    leaver = _add_user(
+        session,
+        role=UserRole.client_user,
+        company_id=None,
+        status=MembershipStatus.rejected,
+    )
+    with app.app_context():
+        email_triggers.message_received(
+            message=_msg(), sender=_cook(session), recipient=leaver
+        )
+    assert captured_emails == []

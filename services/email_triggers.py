@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 import config
 from models import (
+    BLOCKED_MEMBERSHIP_STATUSES,
     Caterer,
     CompanyEmployee,
     Message,
@@ -327,6 +328,13 @@ def message_received(
     """Email au destinataire d'un message. Erreurs silencieuses (_safe) :
     un échec d'envoi ne doit pas bloquer l'enregistrement du message."""
     if recipient is None or not recipient.is_active:
+        return
+    # Même règle que pour les devis : plus de courriel à un membre retiré de
+    # sa structure.
+    if recipient.role in (UserRole.client_admin, UserRole.client_user) and (
+        recipient.company_id is None
+        or recipient.membership_status in BLOCKED_MEMBERSHIP_STATUSES
+    ):
         return
     prefix = _MESSAGE_THREAD_PREFIX.get(recipient.role)
     if prefix is None:
