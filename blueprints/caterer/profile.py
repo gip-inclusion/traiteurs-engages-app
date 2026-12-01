@@ -15,7 +15,7 @@ from models import SERVICE_OFFERING_LABELS
 from services import geocoding
 from services.account import apply_profile_form
 from services.json_schemas import ServiceConfig
-from services.uploads import save_upload
+from services.uploads import IMAGE_EXTENSIONS, save_upload
 
 logger = logging.getLogger(__name__)
 
@@ -179,14 +179,14 @@ def register(bp):
                 file = next(new_iter, None)
                 if file is None:
                     continue
-                url = save_upload(file, subfolder="caterers")
+                url = save_upload(file, subfolder="caterers", allowed=IMAGE_EXTENSIONS)
                 if url:
                     final.append(url)
             elif token in existing_photos and token not in delete_urls:
                 final.append(token)
 
         for file in new_iter:
-            url = save_upload(file, subfolder="caterers")
+            url = save_upload(file, subfolder="caterers", allowed=IMAGE_EXTENSIONS)
             if url:
                 final.append(url)
 
@@ -197,7 +197,9 @@ def register(bp):
 
         logo_file = request.files.get("logo")
         if logo_file and logo_file.filename:
-            new_logo_url = save_upload(logo_file, subfolder="caterers/logos")
+            new_logo_url = save_upload(
+                logo_file, subfolder="caterers/logos", allowed=IMAGE_EXTENSIONS
+            )
             if new_logo_url:
                 caterer.logo_url = new_logo_url
             else:
