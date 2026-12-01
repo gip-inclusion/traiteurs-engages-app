@@ -368,3 +368,25 @@ def test_kick_off_reset_burns_previous_token(session):
     assert refreshed.used_at is not None, (
         "kick_off_reset must burn previously-emitted links"
     )
+
+
+def test_email_fallback_log_never_contains_the_body(app, caplog, monkeypatch):
+    """Sans clé Brevo, le courriel n'est pas recopié
+    dans les journaux (il porte le lien de réinitialisation)."""
+    import logging
+
+    import config
+    from services import email as email_module
+
+    monkeypatch.setattr(config, "BREVO_API_KEY", "")
+    with app.app_context(), caplog.at_level(logging.INFO):
+        email_module.send_email_sync(
+            to="victim@test.local",
+            subject="Réinitialisation de votre mot de passe",
+            html="<p>https://x/reset-password/SeCrEtToKeN123</p>",
+            text="https://x/reset-password/SeCrEtToKeN123",
+        )
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    assert "would have sent" in logged
+    assert "SeCrEtToKeN123" not in logged
+    assert "victim@test.local" not in logged
