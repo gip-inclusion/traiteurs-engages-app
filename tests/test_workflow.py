@@ -1027,3 +1027,42 @@ def test_accept_quote_refused_once_the_caterer_is_suspended(session):
         session.scalar(select(func.count(Order.id)).where(Order.quote_id == quote.id))
         == 0
     )
+
+
+def test_suspension_withdraws_open_quotes_and_warns_the_client(session):
+    """À la suspension, les devis ouverts du traiteur
+    ne sont plus acceptables et le client en est prévenu."""
+    from sqlalchemy import select
+
+    from models import Notification
+
+    qr, quote, caterer, alice = _seed_sent_quote_from_own_caterer(session)
+    session.add(
+        QuoteRequestCaterer(
+            quote_request_id=qr.id,
+            caterer_id=caterer.id,
+            status=QRCStatus.transmitted_to_client,
+            response_rank=1,
+        )
+    )
+    session.flush()
+
+    assert workflow.withdraw_caterer_quotes(session, caterer=caterer) == 1
+    session.flush()
+
+    assert quote.status == QuoteStatus.expired
+    qrc = session.scalar(
+        select(QuoteRequestCaterer).where(
+            QuoteRequestCaterer.quote_request_id == qr.id,
+            QuoteRequestCaterer.caterer_id == caterer.id,
+        )
+    )
+    assert qrc.status == QRCStatus.closed
+    note = session.scalar(
+        select(Notification).where(
+            Notification.user_id == alice.id,
+            Notification.type == "quote_withdrawn",
+            Notification.related_entity_id == qr.id,
+        )
+    )
+    assert note is not None
