@@ -108,6 +108,21 @@ def _ensure_caterer_coords(caterer: Caterer) -> None:
     caterer.latitude, caterer.longitude = coords
 
 
+def _client_request_query(*, request_id: uuid.UUID, user: User):
+    """Même portée que les lectures : un client_user n'agit que sur ses
+    propres demandes."""
+    from blueprints.scoping import own_requests_filter
+
+    stmt = select(QuoteRequest).where(
+        QuoteRequest.id == request_id,
+        QuoteRequest.company_id == user.company_id,
+    )
+    own_only = own_requests_filter(user)
+    if own_only is not None:
+        stmt = stmt.where(own_only)
+    return stmt
+
+
 def refuse_quote(
     db,
     *,
@@ -117,10 +132,7 @@ def refuse_quote(
     reason: str | None,
 ) -> None:
     qr = db.execute(
-        select(QuoteRequest).where(
-            QuoteRequest.id == request_id,
-            QuoteRequest.company_id == user.company_id,
-        )
+        _client_request_query(request_id=request_id, user=user)
     ).scalar_one_or_none()
     if not qr:
         raise RequestNotFound
@@ -181,12 +193,7 @@ def accept_quote(
     user: User,
 ) -> Order:
     qr = db.execute(
-        select(QuoteRequest)
-        .where(
-            QuoteRequest.id == request_id,
-            QuoteRequest.company_id == user.company_id,
-        )
-        .with_for_update()
+        _client_request_query(request_id=request_id, user=user).with_for_update()
     ).scalar_one_or_none()
     if not qr:
         raise RequestNotFound
