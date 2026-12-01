@@ -9,6 +9,7 @@ from wtforms import (
 )
 from wtforms.validators import Length, NumberRange, Optional
 
+from forms.validators import siret_format
 from models import CatererStructureType
 
 
@@ -20,16 +21,7 @@ class AdminCatererForm(FlaskForm):
     laisse de côté les prestations / tarifs / photos."""
 
     name = StringField(validators=[Optional(), Length(max=255)])
-    siret = StringField(
-        validators=[
-            Optional(),
-            Length(
-                min=14,
-                max=14,
-                message="Le SIRET doit comporter exactement 14 caractères.",
-            ),
-        ]
-    )
+    siret = StringField(validators=[Optional(), siret_format])
     structure_type = SelectField(
         choices=[(t.value, t.value) for t in CatererStructureType],
         validators=[Optional()],

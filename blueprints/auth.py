@@ -36,6 +36,7 @@ from services.notifications import (
     super_admin_user_ids,
 )
 from services.password_reset import revoke_all_sessions
+from services.siret import is_valid_siret
 from services.slugs import generate_invoice_prefix
 from services.terms import current_terms_version, is_terms_accepted
 
@@ -209,7 +210,7 @@ def signup():
             )
             return render_template("auth/signup.html")
 
-        if len(siret) != 14 or not siret.isdigit():
+        if not is_valid_siret(siret):
             flash("Le SIRET doit comporter exactement 14 chiffres.", "error")
             return render_template("auth/signup.html")
 

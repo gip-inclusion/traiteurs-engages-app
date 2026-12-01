@@ -54,6 +54,7 @@ from services.notifications import (
 )
 from services.password_reset import revoke_all_sessions
 from services.quotes import build_pdf_preview
+from services.siret import is_valid_siret
 from blueprints._notifications import register as _register_notifications
 
 logger = logging.getLogger(__name__)
@@ -808,7 +809,7 @@ def user_role_change(user_id):
                 "error",
             )
             return redirect(url_for("admin.users_list"))
-        if len(caterer_siret) != 14 or not caterer_siret.isdigit():
+        if not is_valid_siret(caterer_siret):
             flash("Le SIRET du traiteur doit comporter 14 chiffres.", "error")
             return redirect(url_for("admin.users_list"))
         try:
@@ -835,7 +836,7 @@ def user_role_change(user_id):
                 "error",
             )
             return redirect(url_for("admin.users_list"))
-        if len(company_siret) != 14 or not company_siret.isdigit():
+        if not is_valid_siret(company_siret):
             flash("Le SIRET de l'entreprise doit comporter 14 chiffres.", "error")
             return redirect(url_for("admin.users_list"))
         if db.scalar(select(Company.id).where(Company.siret == company_siret)):
