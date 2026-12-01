@@ -323,22 +323,20 @@ def register(bp):
         target_user = get_pending_user(user_id, admin.company_id)
         target_user.membership_status = MembershipStatus.active
 
+        # Une fiche n'est reprise que si elle désigne déjà ce compte. Une
+        # simple égalité d'adresse ne prouve pas que le demandeur contrôle
+        # la boîte : on crée alors une fiche distincte et l'invitation de la
+        # fiche existante reste valable.
         existing = db.scalar(
             select(CompanyEmployee).where(
                 CompanyEmployee.company_id == admin.company_id,
-                (
-                    (CompanyEmployee.user_id == target_user.id)
-                    | (CompanyEmployee.email == target_user.email)
-                ),
+                CompanyEmployee.user_id == target_user.id,
             )
         )
         if existing:
-            existing.user_id = target_user.id
             existing.first_name = target_user.first_name
             existing.last_name = target_user.last_name
             existing.email = target_user.email
-            existing.invite_token = None
-            existing.invited_at = None
         else:
             db.add(
                 CompanyEmployee(

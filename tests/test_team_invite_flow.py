@@ -655,7 +655,9 @@ def test_create_employee_rejects_duplicate_email_in_company(client, login):
         s.close()
 
 
-def test_approve_clears_stale_invite_token_on_existing_row(client, login):
+def test_approve_does_not_take_over_a_card_on_email_match(client, login):
+    """L'égalité d'adresse ne suffit pas à rattacher
+    une fiche existante ; son invitation reste valable."""
     pending_email = "approve-stale@test.local"
 
     employee_id = _ensure_employee(
@@ -693,9 +695,19 @@ def test_approve_clears_stale_invite_token_on_existing_row(client, login):
     assert resp.status_code == 302
 
     row = _fetch_employee(employee_id)
-    assert row.user_id == pending_user_id, "row must link to the approved user"
-    assert row.invite_token is None, "stale invite token must be cleared"
-    assert row.invited_at is None
+    assert row.user_id is None, "the existing card must keep its holder"
+    assert row.invite_token == _digest("stale-token-hhhhhhhhhhhhhhhhhhhhhhhhhh")
+
+    from models import CompanyEmployee
+
+    s = session_factory()
+    try:
+        own = s.scalar(
+            select(CompanyEmployee).where(CompanyEmployee.user_id == pending_user_id)
+        )
+        assert own is not None and own.id != employee_id
+    finally:
+        s.close()
 
 
 def _seed_quote_request(user_id):
