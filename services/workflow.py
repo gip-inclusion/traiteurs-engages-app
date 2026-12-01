@@ -132,7 +132,7 @@ def refuse_quote(
     reason: str | None,
 ) -> None:
     qr = db.execute(
-        _client_request_query(request_id=request_id, user=user)
+        _client_request_query(request_id=request_id, user=user).with_for_update()
     ).scalar_one_or_none()
     if not qr:
         raise RequestNotFound
@@ -145,6 +145,13 @@ def refuse_quote(
     ).scalar_one_or_none()
     if not quote:
         raise QuoteNotFound
+    # Seul un devis encore ouvert se refuse : refuser un devis accepté
+    # laissait sa commande active et livrable.
+    if (
+        qr.status != QuoteRequestStatus.sent_to_caterers
+        or quote.status != QuoteStatus.sent
+    ):
+        raise QuoteNotAvailable
 
     quote.status = QuoteStatus.refused
     quote.refusal_reason = reason or None

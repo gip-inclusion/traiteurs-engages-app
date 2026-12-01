@@ -972,3 +972,37 @@ def test_invoice_goes_to_an_active_admin_once_the_acceptor_has_left(
     with pytest.raises(_StopBeforeStripe):
         stripe_service.create_invoice_for_order(session, order)
     assert billed and billed[0].id == admin.id
+
+
+@pytest.mark.parametrize(
+    "status", [QuoteStatus.accepted, QuoteStatus.refused, QuoteStatus.draft]
+)
+def test_refuse_quote_rejects_quotes_that_are_not_open(session, status):
+    """Refuser un devis accepté laissait sa commande
+    active ; seul un devis envoyé et encore ouvert se refuse."""
+    from sqlalchemy import select
+
+    qr_id, qids = _seed_qr_with_quotes(session, statuses=[status])
+    alice = session.scalar(select(User).where(User.email == "alice@test.local"))
+
+    with pytest.raises(workflow.QuoteNotAvailable):
+        workflow.refuse_quote(
+            session, request_id=qr_id, quote_id=qids[0], user=alice, reason=None
+        )
+    assert session.get(Quote, qids[0]).status == status
+
+
+def test_refuse_quote_rejected_once_another_quote_was_accepted(session):
+    from sqlalchemy import select
+
+    qr_id, qids = _seed_qr_with_quotes(
+        session, statuses=[QuoteStatus.sent, QuoteStatus.sent]
+    )
+    alice = session.scalar(select(User).where(User.email == "alice@test.local"))
+    workflow.accept_quote(session, request_id=qr_id, quote_id=qids[0], user=alice)
+    session.flush()
+
+    with pytest.raises(workflow.QuoteNotAvailable):
+        workflow.refuse_quote(
+            session, request_id=qr_id, quote_id=qids[0], user=alice, reason=None
+        )
