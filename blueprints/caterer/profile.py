@@ -1,6 +1,7 @@
 import json
 import logging
 from decimal import Decimal, InvalidOperation
+from functools import partial
 
 from flask import flash, g, redirect, render_template, request, url_for
 from pydantic import ValidationError
@@ -15,7 +16,7 @@ from models import SERVICE_OFFERING_LABELS
 from services import geocoding
 from services.account import apply_profile_form
 from services.json_schemas import ServiceConfig
-from services.uploads import IMAGE_EXTENSIONS, save_upload
+from services.uploads import IMAGE_EXTENSIONS, delete_upload, save_upload
 
 logger = logging.getLogger(__name__)
 
@@ -168,10 +169,14 @@ def register(bp):
 
         PHOTOS_MAX = 10
         existing_photos = set(caterer.photos or [])
+        previous_media = existing_photos | {caterer.logo_url}
         delete_urls = set(request.form.getlist("photo_delete"))
         requested_order = request.form.getlist("photos_order")
         new_files = [f for f in request.files.getlist("photos") if f and f.filename]
         new_iter = iter(new_files)
+        save_photo = partial(
+            save_upload, subfolder="caterers", allowed=IMAGE_EXTENSIONS
+        )
 
         final: list[str] = []
         for token in requested_order:
@@ -179,14 +184,14 @@ def register(bp):
                 file = next(new_iter, None)
                 if file is None:
                     continue
-                url = save_upload(file, subfolder="caterers", allowed=IMAGE_EXTENSIONS)
+                url = save_photo(file)
                 if url:
                     final.append(url)
             elif token in existing_photos and token not in delete_urls:
                 final.append(token)
 
         for file in new_iter:
-            url = save_upload(file, subfolder="caterers", allowed=IMAGE_EXTENSIONS)
+            url = save_photo(file)
             if url:
                 final.append(url)
 
@@ -206,6 +211,10 @@ def register(bp):
                 flash("Logo refuse : format ou taille invalide.", "error")
         elif request.form.get("logo_delete") == "1":
             caterer.logo_url = None
+
+        # Supprimés du stockage après le commit seulement : un fichier retiré
+        # du profil restait servi à son ancienne adresse.
+        removed_media = previous_media - set(caterer.photos) - {caterer.logo_url, None}
 
         offered = [
             v
@@ -239,5 +248,7 @@ def register(bp):
                 )
                 return redirect(url_for("caterer.profile"))
         db.commit()
+        for url in removed_media:
+            delete_upload(url)
         flash("Profil mis a jour.", "success")
         return redirect(url_for("caterer.profile"))

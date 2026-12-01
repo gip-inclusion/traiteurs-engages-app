@@ -104,13 +104,6 @@ def test_validate_rejects_unknown_magic_bytes():
     assert _validate(f) is None
 
 
-@pytest.fixture
-def upload_dir(tmp_path, monkeypatch):
-    monkeypatch.setattr("services.uploads.UPLOAD_DIR", str(tmp_path))
-    monkeypatch.setattr("services.uploads._s3_enabled", lambda: False)
-    return tmp_path
-
-
 def test_save_upload_local_success(upload_dir):
     f = FakeFile("logo.png", _real_image("PNG"))
     url = save_upload(f, subfolder="test")

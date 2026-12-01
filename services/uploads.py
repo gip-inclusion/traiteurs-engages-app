@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 IMAGE_EXTENSIONS = frozenset({"jpg", "jpeg", "png", "gif", "webp"})
 ALLOWED_EXTENSIONS = IMAGE_EXTENSIONS | {"pdf"}
+LOCAL_URL_PREFIX = "/static/uploads/"
 UPLOAD_DIR = os.path.join(
     os.path.dirname(os.path.dirname(__file__)), "static", "uploads"
 )
@@ -200,7 +201,19 @@ def _save_local(file, subfolder: str, safe_name: str) -> str:
     target_dir = os.path.join(UPLOAD_DIR, subfolder)
     os.makedirs(target_dir, exist_ok=True)
     file.save(os.path.join(target_dir, safe_name))
-    return f"/static/uploads/{subfolder}/{safe_name}"
+    return f"{LOCAL_URL_PREFIX}{subfolder}/{safe_name}"
+
+
+def local_path_from_url(url: str) -> str | None:
+    """Absolute path of a local upload, or None if the URL is not one or
+    escapes UPLOAD_DIR."""
+    if not url or not url.startswith(LOCAL_URL_PREFIX):
+        return None
+    root = os.path.abspath(UPLOAD_DIR)
+    path = os.path.normpath(os.path.join(root, url[len(LOCAL_URL_PREFIX) :]))
+    if not path.startswith(root + os.sep):
+        return None
+    return path
 
 
 def _s3_key_from_url(url: str) -> str | None:
@@ -226,7 +239,21 @@ def _save_s3(file, subfolder: str, safe_name: str, declared_ext: str) -> str:
     return f"/{key}"
 
 
+def _delete_local(path: str) -> bool:
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        logger.exception("local delete failed for %s", path)
+        return False
+    return True
+
+
 def delete_upload(url: str) -> bool:
+    if url and url.startswith(LOCAL_URL_PREFIX):
+        path = local_path_from_url(url)
+        return path is not None and _delete_local(path)
     key = _s3_key_from_url(url)
     if key is None:
         return True

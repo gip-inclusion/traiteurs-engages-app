@@ -161,6 +161,14 @@ def _stub_geocoder(monkeypatch):
 
 
 @pytest.fixture
+def upload_dir(tmp_path, monkeypatch):
+    """Stockage local des uploads dans un dossier temporaire, sans S3."""
+    monkeypatch.setattr("services.uploads.UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr("services.uploads._s3_enabled", lambda: False)
+    return tmp_path
+
+
+@pytest.fixture
 def login(client):
     def _login(email, password="testpass"):
         resp = client.post(

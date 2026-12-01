@@ -497,10 +497,10 @@ def message_attachment(message_id):
     download_name = download_name.replace("\r", "").replace("\n", "")
 
     from services.uploads import (
-        UPLOAD_DIR,
         _get_s3,
         _s3_enabled,
         _s3_key_from_url,
+        local_path_from_url,
     )
 
     # Stockage S3 : stream depuis le bucket privé.
@@ -533,15 +533,10 @@ def message_attachment(message_id):
             direct_passthrough=True,
         )
 
-    # Stockage local (dev) : fichier sous static/uploads/.
-    if msg.attachment_url.startswith("/static/uploads/"):
-        rel = msg.attachment_url[len("/static/uploads/") :]
-        path = os.path.normpath(os.path.join(UPLOAD_DIR, rel))
-        # Garde-fou path-traversal : le chemin résolu doit rester dans
-        # UPLOAD_DIR (les noms viennent de save_upload, mais ceinture +
-        # bretelles).
-        if not path.startswith(os.path.abspath(UPLOAD_DIR) + os.sep):
-            abort(404)
+    # Stockage local (dev) : fichier sous static/uploads/, chemin borné à
+    # UPLOAD_DIR par local_path_from_url (garde-fou path-traversal).
+    path = local_path_from_url(msg.attachment_url)
+    if path is not None:
         if not os.path.exists(path):
             abort(404)
         return send_file(path, as_attachment=True, download_name=download_name)
