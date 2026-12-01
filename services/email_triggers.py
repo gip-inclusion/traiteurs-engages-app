@@ -318,6 +318,24 @@ _MESSAGE_THREAD_PREFIX = {
 _MESSAGE_PREVIEW_MAX = 500
 
 
+def _sender_label(sender: User | None) -> str:
+    """Nom de l'expéditeur suivi de son rôle et de sa structure : le nom seul
+    est un texte libre qui peut se faire passer pour l'équipe de la
+    plateforme."""
+    if sender is None:
+        return "Un contact"
+    name = f"{sender.first_name} {sender.last_name}".strip()
+    if sender.role == UserRole.super_admin:
+        context = "équipe Les Traiteurs Engagés"
+    elif sender.role == UserRole.caterer:
+        caterer = sender.caterer
+        context = f"traiteur {caterer.name}" if caterer is not None else "traiteur"
+    else:
+        company = sender.company
+        context = f"client {company.name}" if company is not None else "client"
+    return f"{name} ({context})"
+
+
 @_safe("message_received")
 def message_received(
     *,
@@ -340,11 +358,7 @@ def message_received(
     if prefix is None:
         return
 
-    sender_name = (
-        f"{sender.first_name} {sender.last_name}".strip()
-        if sender is not None
-        else "Un contact"
-    )
+    sender_name = _sender_label(sender)
     body = (message.body or "").strip()
     preview = body[:_MESSAGE_PREVIEW_MAX]
     truncated = len(body) > _MESSAGE_PREVIEW_MAX
