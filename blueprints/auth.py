@@ -299,7 +299,9 @@ def signup():
                     company_admin_user_ids(db, existing_company.id),
                     type="pending_membership",
                     title="Demande de rattachement",
-                    body=f"{first_name} {last_name} ({email}) souhaite rejoindre votre structure.",
+                    # Texte de l'application et adresse seulement : le nom
+                    # libre reste affiché à part, sur la page équipe.
+                    body=f"Un nouveau compte ({email}) souhaite rejoindre votre structure.",
                     related_entity_type="user",
                     related_entity_id=user.id,
                 )
