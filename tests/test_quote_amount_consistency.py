@@ -67,3 +67,61 @@ def test_client_card_shows_the_exact_ttc(client, login):
     page = client.get(f"/client/requests/{qr_id}").get_data(as_text=True)
     assert "300.00 EUR" in page
     assert "275.00 EUR" not in page, "TTC must not be approximated as HT x 1.1"
+
+
+def _order_with_lines(total_amount_ht, lines):
+    import uuid
+    from types import SimpleNamespace
+
+    from models import QuoteLine
+
+    caterer = SimpleNamespace(commission_rate=Decimal("0.05"))
+    quote = SimpleNamespace(
+        id=uuid.uuid4(),
+        caterer=caterer,
+        total_amount_ht=Decimal(total_amount_ht),
+        quote_request=SimpleNamespace(guest_count=10),
+        lines=[
+            QuoteLine(
+                section="principal",
+                description="x",
+                quantity=Decimal(q),
+                unit_price_ht=Decimal(p),
+                tva_rate=Decimal("10"),
+            )
+            for q, p in lines
+        ],
+    )
+    return SimpleNamespace(id=uuid.uuid4(), quote=quote, client_admin=None)
+
+
+class _StopBeforeStripe(Exception):
+    pass
+
+
+def test_invoice_is_blocked_when_lines_exceed_the_accepted_total(monkeypatch):
+    import pytest
+
+    from services import stripe_service
+
+    def _no_stripe(*a, **kw):
+        raise AssertionError("Stripe must not be called")
+
+    monkeypatch.setattr(stripe_service, "get_or_create_customer", _no_stripe)
+    order = _order_with_lines("700.00", [("1", "500"), ("4", "100")])
+    with pytest.raises(stripe_service.InvoiceAmountMismatch):
+        stripe_service.create_invoice_for_order(None, order)
+
+
+def test_invoice_proceeds_when_lines_match_the_accepted_total(monkeypatch):
+    import pytest
+
+    from services import stripe_service
+
+    def _stop(*a, **kw):
+        raise _StopBeforeStripe
+
+    monkeypatch.setattr(stripe_service, "get_or_create_customer", _stop)
+    order = _order_with_lines("900.00", [("1", "500"), ("4", "100")])
+    with pytest.raises(_StopBeforeStripe):
+        stripe_service.create_invoice_for_order(None, order)

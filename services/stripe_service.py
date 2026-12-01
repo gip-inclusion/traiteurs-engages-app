@@ -152,6 +152,10 @@ def _invoice_recipient(session, order: Order):
     return admins[0]
 
 
+class InvoiceAmountMismatch(Exception):
+    """Les lignes du devis ne totalisent pas le montant accepté par le client."""
+
+
 def create_invoice_for_order(session, order: Order) -> dict[str, Any]:
     quote = order.quote
     caterer = quote.caterer
@@ -172,6 +176,21 @@ def create_invoice_for_order(session, order: Order) -> dict[str, Any]:
         quote.quote_request.guest_count,
         commission_rate=caterer.commission_rate,
     )
+
+    # On ne facture que le montant confirmé au client : un écart avec les
+    # lignes enregistrées bloque la facture.
+    if totals["total_ht"] != Decimal(quote.total_amount_ht).quantize(Decimal("0.01")):
+        _billing_logger.error(
+            "invoice_amount_mismatch",
+            extra={
+                "event": "invoice_amount_mismatch",
+                "order_id": str(order.id),
+                "quote_id": str(quote.id),
+                "accepted_total_ht": str(quote.total_amount_ht),
+                "lines_total_ht": str(totals["total_ht"]),
+            },
+        )
+        raise InvoiceAmountMismatch
 
     customer_id = get_or_create_customer(session, client_user)
 
