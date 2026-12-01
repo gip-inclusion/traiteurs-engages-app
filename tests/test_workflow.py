@@ -1006,3 +1006,35 @@ def test_refuse_quote_rejected_once_another_quote_was_accepted(session):
         workflow.refuse_quote(
             session, request_id=qr_id, quote_id=qids[0], user=alice, reason=None
         )
+
+
+def test_mark_delivered_refuses_an_order_whose_quote_was_refused(session):
+    """Une commande dont le devis n'est plus accepté
+    ne se déclare pas livrée."""
+    from sqlalchemy import select
+
+    order_id, caterer = _seed_confirmed_order(session)
+    order = session.scalar(select(Order).where(Order.id == order_id))
+    order.quote.status = QuoteStatus.refused
+    session.flush()
+
+    with pytest.raises(workflow.OrderNotFound):
+        workflow.mark_delivered(session, order_id=order_id, caterer=caterer)
+
+
+def test_invoice_refused_for_an_order_whose_quote_is_not_accepted(session, monkeypatch):
+    from sqlalchemy import select
+
+    from services import stripe_service
+
+    def _no_stripe(*a, **kw):
+        raise AssertionError("Stripe must not be called")
+
+    monkeypatch.setattr(stripe_service, "get_or_create_customer", _no_stripe)
+    order_id, _ = _seed_confirmed_order(session)
+    order = session.scalar(select(Order).where(Order.id == order_id))
+    order.quote.status = QuoteStatus.refused
+    session.flush()
+
+    with pytest.raises(stripe_service.InvoiceQuoteNotAccepted):
+        stripe_service.create_invoice_for_order(session, order)
