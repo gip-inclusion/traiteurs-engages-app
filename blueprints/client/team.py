@@ -20,6 +20,9 @@ from models import (
     CompanyEmployee,
     CompanyService,
     MembershipStatus,
+    Order,
+    OrderStatus,
+    Quote,
     QuoteRequest,
     QuoteRequestStatus,
     User,
@@ -34,6 +37,13 @@ _OPEN_REQUEST_STATUSES = (
     QuoteRequestStatus.pending_review,
     QuoteRequestStatus.approved,
     QuoteRequestStatus.sent_to_caterers,
+)
+
+# Commandes dont la facture n'est pas encore partie.
+_UNBILLED_ORDER_STATUSES = (
+    OrderStatus.confirmed,
+    OrderStatus.delivered,
+    OrderStatus.invoicing,
 )
 
 
@@ -222,9 +232,10 @@ def register(bp):
                 target.membership_status = MembershipStatus.rejected
                 target.company_id = None
                 revoke_all_sessions(db, target)
-                # Les demandes encore ouvertes du membre passent à
-                # l'administrateur qui le retire, qui en reçoit désormais
-                # les devis et les notifications.
+                # Les demandes encore ouvertes et les commandes pas encore
+                # facturées du membre passent à l'administrateur qui le
+                # retire : il en reçoit désormais les devis, les
+                # notifications et la facture.
                 db.execute(
                     update(QuoteRequest)
                     .where(
@@ -233,6 +244,21 @@ def register(bp):
                         QuoteRequest.status.in_(_OPEN_REQUEST_STATUSES),
                     )
                     .values(user_id=user.id)
+                )
+                company_quote_ids = (
+                    select(Quote.id)
+                    .join(QuoteRequest, Quote.quote_request_id == QuoteRequest.id)
+                    .where(QuoteRequest.company_id == user.company_id)
+                )
+                db.execute(
+                    update(Order)
+                    .where(
+                        Order.client_admin_id == target.id,
+                        Order.status.in_(_UNBILLED_ORDER_STATUSES),
+                        Order.quote_id.in_(company_quote_ids),
+                    )
+                    .values(client_admin_id=user.id)
+                    .execution_options(synchronize_session="fetch")
                 )
         db.delete(employee)
         db.commit()

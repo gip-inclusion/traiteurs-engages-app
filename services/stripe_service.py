@@ -129,8 +129,11 @@ class InvoiceRecipientUnavailable(Exception):
 
 
 def _invoice_recipient(session, order: Order):
-    """La facture va à la personne qui a accepté le devis tant qu'elle est
-    membre de la structure, sinon au plus ancien administrateur actif."""
+    """La facture va au titulaire de la commande tant qu'il est membre de la
+    structure. Au retrait d'un membre, ses commandes non facturées passent à
+    l'administrateur qui le retire ; ce repli vers le plus ancien
+    administrateur actif ne couvre que les commandes restées au nom d'un
+    membre parti (retraits antérieurs à ce transfert)."""
     company_id = order.quote.quote_request.company_id
     if is_active_company_member(order.client_admin, company_id):
         return order.client_admin
