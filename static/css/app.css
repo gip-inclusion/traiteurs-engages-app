@@ -959,3 +959,22 @@ textarea.wizard-field-error {
   .article-h1 { font-size: 2.5rem; }
 }
 
+
+/* Modification de commande (devis v+1 proposé sur une commande « à venir »).
+   Encart repéré par un liseré navy, lignes modifiées surlignées, ancienne
+   valeur barrée à côté de la nouvelle. */
+.revision-callout {
+  border-left: 4px solid var(--c-navy);
+}
+.revision-line--changed {
+  background-color: var(--c-navy-soft);
+}
+.revision-tag {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--c-navy);
+}
+.revision-old-value {
+  color: var(--c-mute);
+  text-decoration: line-through;
+}

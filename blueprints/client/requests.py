@@ -455,6 +455,14 @@ def register(bp):
                 select(Quote)
                 .where(Quote.quote_request_id == request_id)
                 .where(Quote.status.in_(_QUOTE_RECEIVED_STATUSES))
+                # Une modification de commande se traite sur la commande ;
+                # elle n'apparaît ici qu'une fois acceptée.
+                .where(
+                    or_(
+                        Quote.revises_order_id.is_(None),
+                        Quote.status == QuoteStatus.accepted,
+                    )
+                )
                 .order_by(Quote.created_at.asc())
             )
             .scalars()

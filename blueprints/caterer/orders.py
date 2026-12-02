@@ -102,6 +102,38 @@ def register(bp):
             order=order,
             pdf_preview=pdf_preview,
             meal_type_labels=MEAL_TYPE_LABELS,
+            pending_revision=workflow.pending_order_revision(get_db(), order),
+            can_revise=workflow.can_revise_order(order),
+        )
+
+    @bp.route("/orders/<uuid:order_id>/revise", methods=["POST"])
+    @login_required
+    @role_required("caterer")
+    @validated_caterer_required
+    def order_revise(order_id):
+        caterer = g.current_user.caterer
+        db = get_db()
+        try:
+            revision = workflow.start_order_revision(
+                db, order_id=order_id, caterer=caterer
+            )
+            db.commit()
+        except workflow.OrderNotFound:
+            abort(404)
+        except workflow.OrderRevisionNotAllowed:
+            flash(
+                "Cette commande ne peut plus etre modifiee : elle est livree, "
+                "sa date de prestation est passee, ou une modification attend "
+                "deja la reponse du client.",
+                "info",
+            )
+            return redirect(url_for("caterer.order_detail", order_id=order_id))
+        return redirect(
+            url_for(
+                "caterer.quote_edit",
+                qr_id=revision.quote_request_id,
+                q_id=revision.id,
+            )
         )
 
     @bp.route("/orders/<uuid:order_id>/deliver", methods=["POST"])

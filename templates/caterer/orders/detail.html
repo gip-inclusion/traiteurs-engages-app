@@ -18,14 +18,76 @@
     </div>
   </div>
   {% if order.status == OrderStatus.confirmed %}
-  <form method="POST" action="{{ url_for('caterer.order_deliver', order_id=order.id) }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <button type="submit" class="rounded-full text-white text-sm font-bold px-4 py-2.5 inline-flex items-center gap-2 transition-colors bg-navy">
-      <i data-lucide="check-circle" class="w-4 h-4"></i> Marquer comme livree
+  <div class="flex items-center gap-3">
+    {% if can_revise and not pending_revision %}
+    <button type="button" data-action="dialog-open" data-target="order-revise-dialog"
+            class="rounded-full text-sm font-bold px-4 py-2.5 inline-flex items-center gap-2 border border-navy text-navy">
+      <i data-lucide="pencil" class="w-4 h-4"></i> Modifier la commande
     </button>
-  </form>
+    {% endif %}
+    <form method="POST" action="{{ url_for('caterer.order_deliver', order_id=order.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="rounded-full text-white text-sm font-bold px-4 py-2.5 inline-flex items-center gap-2 transition-colors bg-navy">
+        <i data-lucide="check-circle" class="w-4 h-4"></i> Marquer comme livree
+      </button>
+    </form>
+  </div>
   {% endif %}
 </div>
+
+{% if can_revise and not pending_revision %}
+<dialog id="order-revise-dialog" class="rounded-lg p-0 backdrop:bg-black/50 max-w-md w-full" data-backdrop-dismiss>
+  <div class="p-6">
+    <h3 class="font-display font-bold text-xl mb-2 text-text">Modifier la commande ?</h3>
+    <p class="text-sm mb-6 text-mute">
+      Une nouvelle version du devis est créée à partir de celui-ci : modifiez
+      ce qui doit l'être, puis envoyez-la au client. La commande actuelle
+      reste valable tant qu'il ne l'a pas acceptée, et au plus tard jusqu'à
+      la livraison.
+    </p>
+    <div class="flex items-center justify-end gap-3">
+      <button type="button" data-action="dialog-close" data-target="order-revise-dialog"
+        class="rounded-full text-xs font-bold px-4 py-2.5 border border-navy text-navy">
+        Annuler
+      </button>
+      <form method="POST" action="{{ url_for('caterer.order_revise', order_id=order.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="rounded-full text-xs font-bold px-4 py-2.5 bg-navy text-white">
+          Modifier le devis
+        </button>
+      </form>
+    </div>
+  </div>
+</dialog>
+{% endif %}
+
+{% if pending_revision %}
+<div class="bg-white rounded-lg p-6 mb-6 revision-callout">
+  <div class="flex items-start justify-between gap-4">
+    <div>
+      <p class="text-sm font-bold text-text">
+        {% if pending_revision.status == QuoteStatus.draft %}
+        Modification en cours de rédaction ({{ pending_revision.reference }})
+        {% else %}
+        Modification en attente de la réponse du client ({{ pending_revision.reference }})
+        {% endif %}
+      </p>
+      <p class="text-sm mt-1 text-text-soft">
+        La commande actuelle s'applique tant que le client n'a pas accepté la
+        nouvelle version.
+        {% if order.delivery_date %}Elle doit l'être avant la prestation du
+        {{ order.delivery_date.strftime('%d/%m/%Y') }}.{% endif %}
+      </p>
+    </div>
+    {% if pending_revision.status == QuoteStatus.draft %}
+    <a href="{{ url_for('caterer.quote_edit', qr_id=pending_revision.quote_request_id, q_id=pending_revision.id) }}"
+       class="rounded-full text-xs font-bold px-4 py-2.5 inline-flex items-center gap-2 bg-navy text-white flex-shrink-0">
+      <i data-lucide="pencil" class="w-3.5 h-3.5"></i> Reprendre
+    </a>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
 
 {% set qr = order.quote.quote_request %}
 {% set company = qr.company if qr else None %}
