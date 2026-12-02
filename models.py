@@ -452,6 +452,12 @@ class Quote(Base):
     supersedes_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("quotes.id"), nullable=True
     )
+    # Commande « à venir » que cette version propose de modifier. La
+    # commande garde son devis actuel jusqu'à ce que le client accepte
+    # celui-ci (cf. workflow.accept_order_revision).
+    revises_order_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("orders.id", use_alter=True), index=True
+    )
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, server_default=func.now()
     )
@@ -461,7 +467,12 @@ class Quote(Base):
 
     quote_request: Mapped[QuoteRequest] = relationship(back_populates="quotes")
     caterer: Mapped[Caterer] = relationship(back_populates="quotes")
-    order: Mapped["Order | None"] = relationship(back_populates="quote")
+    order: Mapped["Order | None"] = relationship(
+        back_populates="quote", foreign_keys="Order.quote_id"
+    )
+    revises_order: Mapped["Order | None"] = relationship(
+        foreign_keys=[revises_order_id]
+    )
     supersedes: Mapped["Quote | None"] = relationship(
         remote_side="Quote.id", foreign_keys=[supersedes_id]
     )
@@ -522,7 +533,7 @@ class Order(Base):
         DateTime, server_default=func.now(), onupdate=func.now()
     )
 
-    quote: Mapped[Quote] = relationship(back_populates="order")
+    quote: Mapped[Quote] = relationship(back_populates="order", foreign_keys=[quote_id])
     client_admin: Mapped[User] = relationship()
     invoices: Mapped[list["Invoice"]] = relationship(back_populates="order")
     commission_invoices: Mapped[list["CommissionInvoice"]] = relationship(

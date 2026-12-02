@@ -47,6 +47,31 @@ logger = logging.getLogger(__name__)
 _MAX_PDF_LINES = 500
 
 
+def _order_revision_sent(db, quote, caterer):
+    """Envoi réussi d'une modification de commande (cf. workflow)."""
+    from services import email_triggers
+
+    db.commit()
+    email_triggers.order_revision_received(db, quote=quote, caterer=caterer)
+    flash(
+        "Modification envoyee au client. La commande reste inchangee "
+        "tant qu'il ne l'a pas acceptee.",
+        "success",
+    )
+    return redirect(url_for("caterer.order_detail", order_id=quote.revises_order_id))
+
+
+def _order_revision_refused(db, quote_id):
+    db.rollback()
+    order_id = db.get(Quote, quote_id).revises_order_id
+    flash(
+        "La modification n'a pas ete envoyee : la commande est livree ou "
+        "sa date de prestation est passee. Elle reste en brouillon.",
+        "info",
+    )
+    return redirect(url_for("caterer.order_detail", order_id=order_id))
+
+
 def _parse_line_dicts(raw: str) -> list[dict]:
     try:
         data = json.loads(raw or "[]")
@@ -452,6 +477,10 @@ def register(bp):
                     "info",
                 )
                 return redirect(url_for("caterer.request_detail", qr_id=qr_id))
+            except workflow.OrderRevisionNotAllowed:
+                return _order_revision_refused(db, quote.id)
+            if quote.revises_order_id is not None:
+                return _order_revision_sent(db, quote, caterer)
             from services import email_triggers
 
             email_triggers.quote_received(db, quote=quote, caterer=caterer)
@@ -460,6 +489,10 @@ def register(bp):
             return redirect(url_for("caterer.quote_pdf", qr_id=qr_id, q_id=quote.id))
         else:
             flash("Devis mis a jour.", "success")
+        if quote.revises_order_id is not None:
+            return redirect(
+                url_for("caterer.order_detail", order_id=quote.revises_order_id)
+            )
         return redirect(url_for("caterer.request_detail", qr_id=qr_id))
 
     @bp.route("/requests/<uuid:qr_id>/quote/<uuid:q_id>/revise", methods=["POST"])
@@ -561,10 +594,14 @@ def register(bp):
                 "info",
             )
             return redirect(url_for("caterer.request_detail", qr_id=qr_id))
+        except workflow.OrderRevisionNotAllowed:
+            return _order_revision_refused(db, q_id)
         db.commit()
 
         from services import email_triggers
 
+        if quote.revises_order_id is not None:
+            return _order_revision_sent(db, quote, caterer)
         email_triggers.quote_received(db, quote=quote, caterer=caterer)
 
         flash("Devis envoye au client.", "success")

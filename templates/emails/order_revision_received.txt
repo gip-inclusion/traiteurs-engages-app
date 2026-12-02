@@ -1,0 +1,18 @@
+Bonjour {{ user.first_name }},
+
+{{ caterer.name }} vous propose une modification de votre commande
+{% if event_date %}du {{ event_date.strftime('%d/%m/%Y') }}{% endif %}.
+Votre commande actuelle reste valable tant que vous n'avez pas accepté
+cette nouvelle version.
+
+{% if total_amount_ht is not none %}Montant HT : {{ "%.2f"|format(total_amount_ht|float) }} €
+{% endif %}{% if amount_per_person is not none %}Par personne : {{ "%.2f"|format(amount_per_person|float) }} €
+{% endif %}{% if valid_until %}Valable jusqu'au : {{ valid_until.strftime('%d/%m/%Y') }}
+{% endif %}
+Connectez-vous pour consulter la nouvelle version et l'accepter ou la
+refuser avant la date de prestation :
+
+{{ cta_url | trusted }}
+
+—
+Les Traiteurs Engagés

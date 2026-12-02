@@ -23,6 +23,123 @@
       </div>
     </div>
 
+    {% if revision %}
+    {# Modification proposée par le traiteur : la commande garde son devis
+       actuel tant que la nouvelle version n'est pas acceptée. Les lignes
+       modifiées sont repérées par leur position dans le devis. #}
+    {% set old_by_position = {} %}
+    {% for line in order.quote.lines %}{% set _ = old_by_position.update({line.position: line}) %}{% endfor %}
+    <div class="bg-white rounded-lg p-6 mb-6 revision-callout">
+      <div class="flex items-start gap-2 mb-4">
+        <i data-lucide="pencil" class="w-4 h-4 text-navy mt-0.5 flex-shrink-0"></i>
+        <div>
+          <h3 class="font-display font-bold text-base text-text">
+            {{ order.quote.caterer.name }} propose une modification de la commande
+          </h3>
+          <p class="text-sm mt-1 text-text-soft">
+            Votre commande actuelle reste valable tant que vous n'avez pas accepté
+            cette nouvelle version ({{ revision.reference }}).
+          </p>
+        </div>
+      </div>
+
+      <table class="w-full text-sm mb-4">
+        <thead>
+          <tr class="border-b border-soft">
+            <th class="text-left py-2 font-bold text-mute">Description</th>
+            <th class="text-right py-2 font-bold text-mute">Qte</th>
+            <th class="text-right py-2 font-bold text-mute">PU HT</th>
+            <th class="text-right py-2 font-bold text-mute">Total HT</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for line in revision.lines %}
+          {% set old = old_by_position.get(line.position) %}
+          {% set changed = not old or old.description != line.description or old.quantity != line.quantity or old.unit_price_ht != line.unit_price_ht %}
+          <tr class="border-b border-xsoft {% if changed %}revision-line--changed{% endif %}">
+            <td class="py-2 text-text">{{ line.description }}{% if changed %} <span class="revision-tag">modifié</span>{% endif %}</td>
+            <td class="py-2 text-right text-text">
+              {% if old and old.quantity != line.quantity %}<span class="revision-old-value">{{ old.quantity }}</span> {% endif %}{{ line.quantity }}
+            </td>
+            <td class="py-2 text-right text-text">{{ "%.2f"|format(line.unit_price_ht) }} &euro;</td>
+            <td class="py-2 text-right font-bold text-text">{{ "%.2f"|format(line.quantity * line.unit_price_ht) }} &euro;</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+
+      {% if order.quote.total_amount_ht is not none and revision.total_amount_ht is not none %}
+      <p class="text-sm text-text mb-4">
+        Total HT :
+        <span class="revision-old-value">{{ "%.2f"|format(order.quote.total_amount_ht|float) }} &euro;</span>
+        <span class="font-bold">{{ "%.2f"|format(revision.total_amount_ht|float) }} &euro;</span>
+      </p>
+      {% endif %}
+
+      {% if revision_acceptable %}
+      <div class="flex items-center gap-3 pt-3 border-t border-soft">
+        <button type="button" data-action="dialog-open" data-target="revision-accept-dialog"
+          class="rounded-full text-xs font-bold px-4 py-2.5 inline-flex items-center gap-2 bg-navy text-white">
+          <i data-lucide="check" class="w-4 h-4"></i>
+          Accepter la modification
+        </button>
+        <button type="button" data-action="dialog-open" data-target="revision-refuse-dialog"
+          class="rounded-full text-xs font-bold px-4 py-2.5 inline-flex items-center gap-2 border border-navy text-navy">
+          <i data-lucide="x" class="w-4 h-4"></i>
+          Refuser
+        </button>
+      </div>
+
+      <dialog id="revision-accept-dialog" class="rounded-lg p-0 backdrop:bg-black/50 max-w-md w-full" data-backdrop-dismiss>
+        <div class="p-6">
+          <h3 class="font-display font-bold text-xl mb-2 text-text">Accepter la modification ?</h3>
+          <p class="text-sm mb-6 text-mute">
+            La commande sera mise à jour avec cette nouvelle version
+            {% if revision.total_amount_ht is not none %}(<strong>{{ "%.2f"|format(revision.total_amount_ht|float) }} EUR HT</strong>){% endif %}.
+          </p>
+          <div class="flex items-center justify-end gap-3">
+            <button type="button" data-action="dialog-close" data-target="revision-accept-dialog"
+              class="rounded-full text-xs font-bold px-4 py-2.5 border border-navy text-navy">
+              Annuler
+            </button>
+            <form method="POST" action="{{ url_for('client.order_revision_accept', order_id=order.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="rounded-full text-xs font-bold px-4 py-2.5 bg-navy text-white">
+                Confirmer
+              </button>
+            </form>
+          </div>
+        </div>
+      </dialog>
+
+      <dialog id="revision-refuse-dialog" class="rounded-lg p-0 backdrop:bg-black/50 max-w-md w-full" data-backdrop-dismiss>
+        <form method="POST" action="{{ url_for('client.order_revision_refuse', order_id=order.id) }}" class="p-6">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <h3 class="font-display font-bold text-xl mb-2 text-text">Refuser la modification ?</h3>
+          <p class="text-sm mb-4 text-mute">La commande actuelle restera inchangée.</p>
+          <label for="revision-refusal-reason" class="block text-sm font-bold mb-2 text-text">Motif <span class="text-mute">(optionnel)</span></label>
+          <textarea id="revision-refusal-reason" name="refusal_reason" rows="3" maxlength="5000"
+            class="w-full border rounded-lg px-3 py-2.5 text-sm text-black outline-none focus:border-navy transition-colors resize-none border-default mb-6"></textarea>
+          <div class="flex items-center justify-end gap-3">
+            <button type="button" data-action="dialog-close" data-target="revision-refuse-dialog"
+              class="rounded-full text-xs font-bold px-4 py-2.5 border border-navy text-navy">
+              Annuler
+            </button>
+            <button type="submit" class="rounded-full text-xs font-bold px-4 py-2.5 bg-danger text-white">
+              Refuser la modification
+            </button>
+          </div>
+        </form>
+      </dialog>
+      {% else %}
+      <div class="inline-flex items-start gap-2 px-3 py-2 rounded-lg bg-navy-soft text-navy">
+        <i data-lucide="clock" class="w-4 h-4 mt-0.5 flex-shrink-0"></i>
+        <p class="text-sm font-bold">La date de prestation est passée : la commande initiale s'applique.</p>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
 
     <div class="split-detail">
       <div class="split-main">

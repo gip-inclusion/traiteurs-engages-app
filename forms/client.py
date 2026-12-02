@@ -186,3 +186,9 @@ class QuoteAcceptForm(FlaskForm):
 class QuoteRefuseForm(FlaskForm):
     quote_id = StringField(validators=[InputRequired(), Length(max=36)])
     refusal_reason = TextAreaField(validators=[Optional(), Length(max=5000)])
+
+
+class OrderRevisionForm(FlaskForm):
+    """Acceptation ou refus d'une modification de commande."""
+
+    refusal_reason = TextAreaField(validators=[Optional(), Length(max=5000)])

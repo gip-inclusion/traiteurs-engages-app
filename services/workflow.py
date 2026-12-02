@@ -61,6 +61,15 @@ class OrderNotFound(WorkflowError):
     pass
 
 
+class OrderRevisionNotAllowed(WorkflowError):
+    """La commande n'est plus modifiable : livrée, date de prestation
+    passée, ou une modification attend déjà la réponse du client."""
+
+
+class OrderRevisionExpired(WorkflowError):
+    """La date de prestation est passée : la commande initiale s'applique."""
+
+
 def _ensure_quote_request_coords(qr: QuoteRequest) -> None:
     """Géocode l'adresse événement si lat/lon manquantes mais adresse présente.
 
@@ -560,8 +569,6 @@ def submit_quote(
     )
     if qr is None:
         raise QuoteNotFound
-    if qr.status != QuoteRequestStatus.sent_to_caterers:
-        raise QuoteRequestNotOpen
 
     quote = db.scalar(
         select(Quote).where(
@@ -571,6 +578,11 @@ def submit_quote(
             Quote.status == QuoteStatus.draft,
         )
     )
+    if quote is not None and quote.revises_order_id is not None:
+        return _submit_order_revision(db, quote=quote, caterer=caterer)
+
+    if qr.status != QuoteRequestStatus.sent_to_caterers:
+        raise QuoteRequestNotOpen
     if not quote:
         raise QuoteNotFound
 
@@ -692,19 +704,40 @@ def start_quote_revision(
     if existing is not None:
         return existing
 
+    return _copy_as_revision(db, source, valid_until=source.valid_until)
+
+
+def _copy_as_revision(
+    db, source: Quote, *, valid_until, revises_order_id=None
+) -> Quote:
+    """Brouillon de la version suivante de `source`, lignes comprises."""
     from services.quotes import revision_reference
 
+    # Version suivante de toute la lignée, pas seulement de `source` : après
+    # une modification refusée, la suivante repart du même devis accepté et
+    # ne doit pas reprendre la référence de celle qui a été refusée.
+    version = (
+        db.scalar(
+            select(func.max(Quote.version)).where(
+                Quote.quote_request_id == source.quote_request_id,
+                Quote.caterer_id == source.caterer_id,
+            )
+        )
+        or source.version
+    ) + 1
     revision = Quote(
         quote_request_id=source.quote_request_id,
         caterer_id=source.caterer_id,
-        reference=revision_reference(source.reference, source.version + 1),
+        reference=revision_reference(source.reference, version),
         total_amount_ht=source.total_amount_ht,
         amount_per_person=source.amount_per_person,
         notes=source.notes,
-        valid_until=source.valid_until,
+        extra_info=source.extra_info,
+        valid_until=valid_until,
         status=QuoteStatus.draft,
-        version=source.version + 1,
+        version=version,
         supersedes_id=source.id,
+        revises_order_id=revises_order_id,
     )
     db.add(revision)
     db.flush()
@@ -724,6 +757,233 @@ def start_quote_revision(
     return revision
 
 
+# ---------------------------------------------------------------------------
+# Modification d'une commande « à venir »
+#
+# Le traiteur part du devis accepté : une version v+1 est créée en brouillon
+# (`revises_order_id` = la commande), il l'édite puis l'envoie au client. La
+# commande garde son devis tant que le client n'a pas accepté la nouvelle
+# version ; à l'acceptation, elle bascule dessus et l'ancien devis passe
+# `superseded`. Une modification non acceptée avant la livraison ou la date
+# de prestation est caduque : la commande initiale s'applique.
+# ---------------------------------------------------------------------------
+
+
+def _delivery_date_passed(order: Order) -> bool:
+    return order.delivery_date is not None and order.delivery_date < (
+        datetime.date.today()
+    )
+
+
+def pending_order_revision(db, order: Order) -> Quote | None:
+    """Version en cours (brouillon ou envoyée) qui modifie `order`."""
+    return db.scalar(
+        select(Quote)
+        .where(Quote.revises_order_id == order.id)
+        .where(Quote.status.in_((QuoteStatus.draft, QuoteStatus.sent)))
+        .order_by(Quote.created_at.desc())
+    )
+
+
+def can_revise_order(order: Order) -> bool:
+    return order.status == OrderStatus.confirmed and not _delivery_date_passed(order)
+
+
+def start_order_revision(db, *, order_id: uuid.UUID, caterer: Caterer) -> Quote:
+    order = db.scalar(
+        select(Order)
+        .join(Quote, Order.quote_id == Quote.id)
+        .where(Order.id == order_id, Quote.caterer_id == caterer.id)
+        .with_for_update(of=Order)
+    )
+    if order is None:
+        raise OrderNotFound
+    if not can_revise_order(order):
+        raise OrderRevisionNotAllowed
+
+    pending = pending_order_revision(db, order)
+    if pending is not None:
+        if pending.status == QuoteStatus.draft:
+            return pending
+        raise OrderRevisionNotAllowed
+
+    source = order.quote
+    # Une validité déjà échue bloquerait l'acceptation de la modification :
+    # on la vide plutôt que de la recopier, le traiteur peut en saisir une.
+    valid_until = source.valid_until
+    if valid_until is not None and valid_until < datetime.date.today():
+        valid_until = None
+    revision = _copy_as_revision(
+        db, source, valid_until=valid_until, revises_order_id=order.id
+    )
+    _workflow_logger.info(
+        "order_revision_started",
+        extra={
+            "event": "order_revision_started",
+            "order_id": str(order.id),
+            "quote_id": str(revision.id),
+            "caterer_id": str(caterer.id),
+        },
+    )
+    return revision
+
+
+def _submit_order_revision(db, *, quote: Quote, caterer: Caterer) -> Quote:
+    order = db.scalar(
+        select(Order).where(Order.id == quote.revises_order_id).with_for_update()
+    )
+    if order is None or not can_revise_order(order):
+        raise OrderRevisionNotAllowed
+
+    quote.status = QuoteStatus.sent
+    qr = order.quote.quote_request
+    notify_users(
+        db,
+        [order.client_admin_id, qr.user_id],
+        type="order_revision_received",
+        title="Modification de commande à valider",
+        body=f"{caterer.name} propose une modification de votre commande. "
+        "Elle ne s'appliquera qu'une fois acceptée.",
+        related_entity_type="order",
+        related_entity_id=order.id,
+    )
+    db.flush()
+    _workflow_logger.info(
+        "order_revision_sent",
+        extra={
+            "event": "order_revision_sent",
+            "order_id": str(order.id),
+            "quote_id": str(quote.id),
+            "caterer_id": str(caterer.id),
+        },
+    )
+    return quote
+
+
+def _sent_order_revision(db, order: Order) -> Quote | None:
+    return db.scalar(
+        select(Quote)
+        .where(Quote.revises_order_id == order.id)
+        .where(Quote.status == QuoteStatus.sent)
+        .with_for_update()
+    )
+
+
+def accept_order_revision(db, *, order_id: uuid.UUID, user: User) -> Order:
+    order = db.scalar(
+        select(Order)
+        .join(Quote, Order.quote_id == Quote.id)
+        .join(QuoteRequest, Quote.quote_request_id == QuoteRequest.id)
+        .where(Order.id == order_id, QuoteRequest.company_id == user.company_id)
+        .with_for_update(of=Order)
+    )
+    if order is None:
+        raise OrderNotFound
+    if order.status != OrderStatus.confirmed:
+        raise OrderRevisionNotAllowed
+    revision = _sent_order_revision(db, order)
+    if revision is None:
+        raise QuoteNotAvailable
+    if _delivery_date_passed(order):
+        raise OrderRevisionExpired
+    if revision.valid_until and revision.valid_until < datetime.date.today():
+        raise QuoteExpired
+
+    previous = order.quote
+    previous.status = QuoteStatus.superseded
+    revision.status = QuoteStatus.accepted
+    order.quote_id = revision.id
+    db.flush()
+    db.refresh(order, attribute_names=["quote"])
+
+    notify_users(
+        db,
+        caterer_user_ids(db, revision.caterer_id),
+        type="order_revision_accepted",
+        title="Modification de commande acceptée",
+        body="Le client a accepté votre modification : la commande est à jour.",
+        related_entity_type="order",
+        related_entity_id=order.id,
+    )
+    _workflow_logger.info(
+        "order_revision_accepted",
+        extra={
+            "event": "order_revision_accepted",
+            "order_id": str(order.id),
+            "quote_id": str(revision.id),
+            "previous_quote_id": str(previous.id),
+        },
+    )
+    return order
+
+
+def refuse_order_revision(
+    db, *, order_id: uuid.UUID, user: User, reason: str | None
+) -> Quote:
+    order = db.scalar(
+        select(Order)
+        .join(Quote, Order.quote_id == Quote.id)
+        .join(QuoteRequest, Quote.quote_request_id == QuoteRequest.id)
+        .where(Order.id == order_id, QuoteRequest.company_id == user.company_id)
+        .with_for_update(of=Order)
+    )
+    if order is None:
+        raise OrderNotFound
+    revision = _sent_order_revision(db, order)
+    if revision is None:
+        raise QuoteNotAvailable
+
+    revision.status = QuoteStatus.refused
+    revision.refusal_reason = reason or None
+    body = "Le client a refusé votre modification : la commande reste inchangée."
+    if reason:
+        body += f" Motif : {reason}"
+    notify_users(
+        db,
+        caterer_user_ids(db, revision.caterer_id),
+        type="order_revision_refused",
+        title="Modification de commande refusée",
+        body=body,
+        related_entity_type="order",
+        related_entity_id=order.id,
+    )
+    db.flush()
+    _workflow_logger.info(
+        "order_revision_refused",
+        extra={
+            "event": "order_revision_refused",
+            "order_id": str(order.id),
+            "quote_id": str(revision.id),
+            "has_reason": bool(reason),
+        },
+    )
+    return revision
+
+
+def _expire_order_revisions(db, order: Order) -> None:
+    """La commande est livrée : toute modification en cours est caduque."""
+    pending = db.scalars(
+        select(Quote)
+        .where(Quote.revises_order_id == order.id)
+        .where(Quote.status.in_((QuoteStatus.draft, QuoteStatus.sent)))
+    ).all()
+    was_sent = any(q.status == QuoteStatus.sent for q in pending)
+    for q in pending:
+        q.status = QuoteStatus.expired
+    if was_sent:
+        qr = order.quote.quote_request
+        notify_users(
+            db,
+            [order.client_admin_id, qr.user_id],
+            type="order_revision_expired",
+            title="Modification de commande caduque",
+            body="La commande a été livrée avant que la modification proposée "
+            "soit acceptée : la commande initiale s'applique.",
+            related_entity_type="order",
+            related_entity_id=order.id,
+        )
+
+
 def mark_delivered(
     db,
     *,
@@ -741,6 +1001,7 @@ def mark_delivered(
     if not order:
         raise OrderNotFound
     order.status = OrderStatus.delivered
+    _expire_order_revisions(db, order)
 
     qr = order.quote.quote_request
     notify_users(

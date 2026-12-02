@@ -83,6 +83,32 @@ def quote_received(db: Session, *, quote: Quote, caterer: Caterer) -> None:
     )
 
 
+@_safe("order_revision_received")
+def order_revision_received(db: Session, *, quote: Quote, caterer: Caterer) -> None:
+    order = db.get(Order, quote.revises_order_id) if quote.revises_order_id else None
+    if order is None:
+        return
+    qr = db.get(QuoteRequest, quote.quote_request_id)
+    user_ids = {uid for uid in (order.client_admin_id, qr.user_id) if uid}
+    recipients = [
+        u for u in (db.get(User, uid) for uid in user_ids) if u and u.is_active
+    ]
+    cta_url = f"{config.BASE_URL}/client/orders/{order.id}"
+    for user in recipients:
+        render_and_send_async(
+            to=user.email,
+            subject="Modification de votre commande à valider",
+            template_name="order_revision_received",
+            user=user,
+            caterer=caterer,
+            event_date=qr.event_date,
+            total_amount_ht=quote.total_amount_ht,
+            amount_per_person=quote.amount_per_person,
+            valid_until=quote.valid_until,
+            cta_url=cta_url,
+        )
+
+
 @_safe("order_confirmed")
 def order_confirmed(db: Session, *, order: Order) -> None:
     quote = db.get(Quote, order.quote_id)
