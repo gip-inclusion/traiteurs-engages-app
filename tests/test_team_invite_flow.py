@@ -903,3 +903,46 @@ def test_removing_a_member_hands_unbilled_orders_to_the_admin(client, login):
         finally:
             s.close()
         _cleanup_user(leaver_id)
+
+
+@pytest.mark.parametrize("was_admin", [False, True])
+def test_removing_a_member_is_audited(client, login, was_admin):
+    """Le retrait d'un membre est journalisé, avec son rôle et ce qui a été
+    transféré à l'administrateur qui le retire."""
+    from database import session_factory
+    from models import AuditLog, QuoteRequest, User, UserRole
+
+    leaver_id = _create_throwaway_acme_user(email_prefix="v13-audit-leaver")
+    if was_admin:
+        s = session_factory()
+        try:
+            s.get(User, leaver_id).role = UserRole.client_admin
+            s.commit()
+        finally:
+            s.close()
+    open_id = _seed_quote_request(leaver_id)
+    row_id = _ensure_employee("v13-audit-leaver-card@test.local", user_id=leaver_id)
+    try:
+        login("alice@test.local")
+        client.post(f"/client/team/employees/{row_id}/delete")
+        s = session_factory()
+        try:
+            entry = s.scalar(
+                select(AuditLog).where(
+                    AuditLog.action == "company.member_remove",
+                    AuditLog.target_id == leaver_id,
+                )
+            )
+            assert entry is not None
+            assert entry.actor_id == _alice_id()
+            assert entry.extra["was_admin"] is was_admin
+            assert entry.extra["company_id"] == str(_acme_id())
+            assert entry.extra["handed_quote_request_ids"] == [str(open_id)]
+            assert entry.extra["handed_order_ids"] == []
+            s.delete(entry)
+            s.execute(QuoteRequest.__table__.delete().where(QuoteRequest.id == open_id))
+            s.commit()
+        finally:
+            s.close()
+    finally:
+        _cleanup_user(leaver_id)

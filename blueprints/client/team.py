@@ -26,7 +26,9 @@ from models import (
     QuoteRequest,
     QuoteRequestStatus,
     User,
+    UserRole,
 )
+from services.audit import log_admin_action
 from services.notifications import notify
 from services.password_reset import revoke_all_sessions
 
@@ -236,7 +238,7 @@ def register(bp):
                 # facturées du membre passent à l'administrateur qui le
                 # retire : il en reçoit désormais les devis, les
                 # notifications et la facture.
-                db.execute(
+                handed_request_ids = db.scalars(
                     update(QuoteRequest)
                     .where(
                         QuoteRequest.company_id == user.company_id,
@@ -244,13 +246,14 @@ def register(bp):
                         QuoteRequest.status.in_(_OPEN_REQUEST_STATUSES),
                     )
                     .values(user_id=user.id)
-                )
+                    .returning(QuoteRequest.id)
+                ).all()
                 company_quote_ids = (
                     select(Quote.id)
                     .join(QuoteRequest, Quote.quote_request_id == QuoteRequest.id)
                     .where(QuoteRequest.company_id == user.company_id)
                 )
-                db.execute(
+                handed_order_ids = db.scalars(
                     update(Order)
                     .where(
                         Order.client_admin_id == target.id,
@@ -258,7 +261,23 @@ def register(bp):
                         Order.quote_id.in_(company_quote_ids),
                     )
                     .values(client_admin_id=user.id)
+                    .returning(Order.id)
                     .execution_options(synchronize_session="fetch")
+                ).all()
+                log_admin_action(
+                    db,
+                    user,
+                    "company.member_remove",
+                    target_type="user",
+                    target_id=target.id,
+                    extra={
+                        "company_id": str(user.company_id),
+                        "was_admin": target.role == UserRole.client_admin,
+                        "handed_quote_request_ids": [
+                            str(i) for i in handed_request_ids
+                        ],
+                        "handed_order_ids": [str(i) for i in handed_order_ids],
+                    },
                 )
         db.delete(employee)
         db.commit()
