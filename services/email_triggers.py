@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 import config
 from models import (
     Caterer,
+    CompanyEmployee,
     Message,
     Order,
     QRCStatus,
@@ -48,6 +49,21 @@ def welcome_signup(user: User, *, role_kind: str, cta_path: str) -> None:
         user=user,
         role_kind=role_kind,
         cta_url=f"{config.BASE_URL}{cta_path}",
+    )
+
+
+@_safe("team_invite")
+def team_invite(employee: CompanyEmployee, *, raw_token: str, ttl_days: int) -> None:
+    """Le lien n'arrive que dans la boîte du collaborateur : l'ouvrir prouve
+    qu'il la contrôle. La salutation reste fixe, le prénom ayant été saisi
+    par l'administrateur et non par le destinataire."""
+    cta_url = f"{config.BASE_URL}/signup/invite/{raw_token}"
+    render_and_send_async(
+        to=employee.email,
+        subject="Invitation à rejoindre votre structure",
+        template_name="team_invite",
+        cta_url=cta_url,
+        ttl_days=ttl_days,
     )
 
 

@@ -30,6 +30,10 @@ _CONTEXTS = {
         "reset_url": "http://localhost:8000/reset-password/deadbeef",
         "ttl_minutes": 30,
     },
+    "team_invite": {
+        "cta_url": "http://localhost:8000/signup/invite/deadbeef",
+        "ttl_days": 7,
+    },
     "message_received": {
         "user": _USER,
         "sender_name": "Jean-Marc O'Connor",

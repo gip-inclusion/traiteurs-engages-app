@@ -1,0 +1,13 @@
+Bonjour,
+
+Vous êtes invité à rejoindre l'espace de votre structure sur Les
+Traiteurs Engagés. Suivez ce lien pour créer votre compte :
+
+{{ cta_url | trusted }}
+
+Ce lien est valable {{ ttl_days }} jours et ne peut être utilisé qu'une
+seule fois. Si vous ne vous attendiez pas à cette invitation, ignorez
+simplement ce message.
+
+—
+Les Traiteurs Engagés

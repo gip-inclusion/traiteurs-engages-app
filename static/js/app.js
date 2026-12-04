@@ -72,10 +72,6 @@
     },
     'copy-to-clipboard': function (el) {
       var text = el.dataset.value;
-      if (!text && el.dataset.target) {
-        var src = document.getElementById(el.dataset.target);
-        if (src) text = src.value || src.textContent || '';
-      }
       if (!text) return;
       var done = function () {
         var label = el.querySelector('[data-copy-label]') || el;

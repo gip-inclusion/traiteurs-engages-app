@@ -3,6 +3,7 @@ import hashlib as _hashlib
 import re as _re
 
 import bcrypt
+import pytest
 from sqlalchemy import select
 
 
@@ -250,7 +251,29 @@ def test_team_reject_revokes_target_session_and_tokens(client, login):
         _cleanup_user(pending_id)
 
 
-def test_create_employee_generates_invite_token(client, login):
+@pytest.fixture
+def captured_emails(monkeypatch):
+    calls = []
+    from services import email as email_module
+
+    monkeypatch.setattr(
+        email_module.send_email_async, "send", lambda **kw: calls.append(kw)
+    )
+    return calls
+
+
+def _invite_link_token(email):
+    match = _re.search(r"/signup/invite/([A-Za-z0-9_-]+)", email["text"])
+    assert match, "the invite link must be in the email"
+    return match.group(1)
+
+
+def _assert_team_page_hides_invite_link(client, location):
+    page = client.get(location).get_data(as_text=True)
+    assert "/signup/invite/" not in page, "the admin must never see the link"
+
+
+def test_create_employee_emails_invite_link(client, login, captured_emails):
     login("alice@test.local")
     resp = client.post(
         "/client/team/employees",
@@ -262,9 +285,7 @@ def test_create_employee_generates_invite_token(client, login):
         follow_redirects=False,
     )
     assert resp.status_code == 302
-    assert "invite=" in resp.headers["Location"], (
-        "redirect must carry ?invite=<id> so the team page can pop the modal"
-    )
+    _assert_team_page_hides_invite_link(client, resp.headers["Location"])
 
     from database import session_factory
     from models import CompanyEmployee
@@ -289,8 +310,14 @@ def test_create_employee_generates_invite_token(client, login):
     finally:
         s.close()
 
+    assert [e["to"] for e in captured_emails] == ["newbie-create@example.com"]
+    invite = captured_emails[0]
+    assert row.invite_token == _digest(_invite_link_token(invite))
+    # Salutation fixe : le prénom saisi par l'administrateur n'est pas repris.
+    assert "Newbie" not in invite["text"] and "Newbie" not in invite["html"]
 
-def test_invite_rotation_changes_token(client, login):
+
+def test_invite_rotation_emails_fresh_link(client, login, captured_emails):
     employee_id = _ensure_employee(
         "rotate-target@test.local",
         invite_token="initial-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
@@ -303,6 +330,7 @@ def test_invite_rotation_changes_token(client, login):
         f"/client/team/employees/{employee_id}/invite", follow_redirects=False
     )
     assert resp.status_code == 302
+    _assert_team_page_hides_invite_link(client, resp.headers["Location"])
 
     after = _fetch_employee(employee_id).invite_token
     assert after and after != before, "rotation must produce a fresh token"
@@ -310,6 +338,36 @@ def test_invite_rotation_changes_token(client, login):
     assert _re.fullmatch(r"[0-9a-f]+", after), (
         "rotated digest must be lowercase hex (SHA-256)"
     )
+    assert [e["to"] for e in captured_emails] == ["rotate-target@test.local"]
+    assert after == _digest(_invite_link_token(captured_emails[0]))
+
+
+def test_email_change_voids_link_sent_to_previous_address(
+    client, login, captured_emails
+):
+    employee_id = _ensure_employee(
+        "swap-target@example.com",
+        invite_token="swap-token-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        invited_at=_dt.datetime.utcnow(),
+    )
+
+    def edit_email(email):
+        client.post(
+            f"/client/team/employees/{employee_id}/edit",
+            data={"first_name": "Test", "last_name": "Employee", "email": email},
+        )
+
+    login("alice@test.local")
+    edit_email("swap-other@example.com")
+    assert _fetch_employee(employee_id).invite_token is None
+    client.post(f"/client/team/employees/{employee_id}/invite")
+    assert [e["to"] for e in captured_emails] == ["swap-other@example.com"]
+    raw = _invite_link_token(captured_emails[0])
+
+    # Le lien envoyé à une adresse ne doit pas suivre la fiche vers une autre.
+    edit_email("swap-target@example.com")
+    assert _fetch_employee(employee_id).invite_token is None
+    assert client.get(f"/signup/invite/{raw}").status_code == 404
 
 
 def test_invite_revoke_clears_token(client, login):

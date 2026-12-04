@@ -1,9 +1,8 @@
 import datetime
 import hashlib
 import secrets
-import uuid
 
-from flask import flash, g, redirect, render_template, request, session, url_for
+from flask import flash, g, redirect, render_template, url_for
 from sqlalchemy import func, select
 
 from blueprints.client._helpers import own_service_id
@@ -27,8 +26,19 @@ def _hash_invite_token(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _stash_invite_raw(employee_id, raw: str) -> None:
-    session[f"invite_raw:{employee_id}"] = raw
+def _send_invite(db, employee) -> None:
+    """Émet un nouveau lien d'invitation et l'envoie au collaborateur, après
+    l'enregistrement du jeton."""
+    from services import email_triggers
+
+    raw_token = secrets.token_urlsafe(32)
+    employee.invite_token = _hash_invite_token(raw_token)
+    employee.invited_at = datetime.datetime.utcnow()
+    db.commit()
+    email_triggers.team_invite(
+        employee, raw_token=raw_token, ttl_days=INVITE_TOKEN_TTL_DAYS
+    )
+    flash(f"Invitation envoyée à {employee.email}.", "success")
 
 
 def register(bp):
@@ -51,36 +61,12 @@ def register(bp):
             )
         ).all()
 
-        invite_employee = None
-        invite_raw_token = None
-        invite_id = request.args.get("invite")
-        if invite_id:
-            try:
-                invite_uuid = uuid.UUID(invite_id)
-            except ValueError:
-                invite_uuid = None
-            if invite_uuid is not None:
-                invite_employee = db.scalar(
-                    select(CompanyEmployee).where(
-                        CompanyEmployee.id == invite_uuid,
-                        CompanyEmployee.company_id == user.company_id,
-                        CompanyEmployee.invite_token.is_not(None),
-                        CompanyEmployee.user_id.is_(None),
-                    )
-                )
-                if invite_employee is not None:
-                    invite_raw_token = session.pop(
-                        f"invite_raw:{invite_employee.id}", None
-                    )
-
         return render_template(
             "client/team.html",
             user=user,
             services=services,
             employees=employees,
             pending_users=pending_users,
-            invite_employee=invite_employee,
-            invite_raw_token=invite_raw_token,
         )
 
     @bp.route("/team/services", methods=["POST"])
@@ -148,6 +134,7 @@ def register(bp):
     @bp.route("/team/employees", methods=["POST"])
     @login_required
     @role_required("client_admin")
+    @limiter.limit("10 per minute")
     def team_employee_create():
         user = g.current_user
         form = EmployeeForm()
@@ -168,7 +155,6 @@ def register(bp):
                 "error",
             )
             return redirect(url_for("client.team"))
-        raw_token = secrets.token_urlsafe(32)
         employee = CompanyEmployee(
             company_id=user.company_id,
             first_name=form.first_name.data.strip(),
@@ -176,13 +162,10 @@ def register(bp):
             email=email,
             position=(form.position.data or "").strip() or None,
             service_id=own_service_id(db, user, form.service_id.data),
-            invite_token=_hash_invite_token(raw_token),
-            invited_at=datetime.datetime.utcnow(),
         )
         db.add(employee)
-        db.commit()
-        _stash_invite_raw(employee.id, raw_token)
-        return redirect(url_for("client.team", invite=str(employee.id)))
+        _send_invite(db, employee)
+        return redirect(url_for("client.team"))
 
     @bp.route("/team/employees/<uuid:employee_id>/edit", methods=["POST"])
     @login_required
@@ -243,16 +226,8 @@ def register(bp):
                 "info",
             )
             return redirect(url_for("client.team"))
-        raw_token = secrets.token_urlsafe(32)
-        employee.invite_token = _hash_invite_token(raw_token)
-        employee.invited_at = datetime.datetime.utcnow()
-        db.commit()
-        _stash_invite_raw(employee.id, raw_token)
-        flash(
-            "Lien d'invitation genere. Copiez-le et envoyez-le a votre collaborateur.",
-            "success",
-        )
-        return redirect(url_for("client.team", invite=str(employee.id)))
+        _send_invite(db, employee)
+        return redirect(url_for("client.team"))
 
     @bp.route("/team/employees/<uuid:employee_id>/invite/revoke", methods=["POST"])
     @login_required
