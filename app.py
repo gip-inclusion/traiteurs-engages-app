@@ -123,7 +123,7 @@ def create_app():
 
     from blueprints.admin import admin_bp
     from blueprints.api import api_bp
-    from blueprints.auth import auth_bp
+    from blueprints.auth import auth_bp, session_is_live
     from blueprints.caterer import caterer_bp
     from blueprints.client import client_bp
     from blueprints.content import content_bp
@@ -204,15 +204,16 @@ def create_app():
     @app.before_request
     def load_current_user():
         g.current_user = None
-        if request.endpoint and (
-            request.endpoint in ("static", "health", "legal.security_txt")
-            or (
-                request.blueprint == "auth"
-                and request.endpoint != "auth.change_password"
-            )
-        ):
+        if request.endpoint in ("static", "health", "legal.security_txt"):
             return
         user_id = session.get("user_id")
+        if request.blueprint == "auth" and request.endpoint != "auth.change_password":
+            # Les pages d'authentification ne chargent pas l'utilisateur, mais
+            # un cookie révoqué y est vidé plutôt que réémis, ce qui relancerait
+            # sa durée de vie.
+            if user_id and not session_is_live(user_id):
+                session.clear()
+            return
         if user_id:
             db = get_db()
             user = db.execute(
@@ -223,15 +224,9 @@ def create_app():
             if user and not user.is_active:
                 session.clear()
                 user = None
-            if user:
-                stamped = session.get("session_epoch")
-                live_at = db.scalar(
-                    select(User.sessions_invalidated_at).where(User.id == user_id)
-                )
-                live = live_at.isoformat() if live_at else None
-                if stamped != live:
-                    session.clear()
-                    user = None
+            if user and not session_is_live(user_id):
+                session.clear()
+                user = None
             g.current_user = user
 
     @app.after_request

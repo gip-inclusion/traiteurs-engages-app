@@ -269,3 +269,70 @@ def test_login_flash_does_not_leak_state_keywords(client):
             )
     finally:
         _wipe_oracle_users()
+
+
+def _unused_reset_tokens(user_id):
+    from sqlalchemy import func
+
+    from database import session_factory
+    from models import PasswordResetToken
+
+    s = session_factory()
+    try:
+        return s.scalar(
+            select(func.count(PasswordResetToken.id)).where(
+                PasswordResetToken.user_id == user_id,
+                PasswordResetToken.used_at.is_(None),
+            )
+        )
+    finally:
+        s.close()
+
+
+def _login_then_change_password(app, email):
+    """Connecte un compte, change son mot de passe et renvoie le client
+    connecté, l'id du compte et le cookie d'avant le changement."""
+    old_pw, new_pw = "OldPw!Old!Pw!1234", "NewPw!New!Pw!5678"
+    user_id, _ = _make_super_admin(email, old_pw)
+    client = app.test_client()
+    r = client.post("/login", data={"email": email, "password": old_pw})
+    assert r.status_code == 302
+    old_cookie = client.get_cookie("session").value
+    r = client.post(
+        "/account/change-password",
+        data={
+            "current_password": old_pw,
+            "new_password": new_pw,
+            "new_password_confirm": new_pw,
+        },
+    )
+    assert r.status_code == 302
+    return client, user_id, old_cookie
+
+
+def test_logout_with_a_revoked_cookie_keeps_the_live_session(app):
+    client, user_id, old_cookie = _login_then_change_password(
+        app, "logout-revoked@test.local"
+    )
+    assert client.get("/admin/dashboard").status_code == 200
+    client.post("/forgot-password", data={"email": "logout-revoked@test.local"})
+    assert _unused_reset_tokens(user_id) == 1
+
+    other = app.test_client()
+    other.set_cookie("session", old_cookie)
+    other.post("/logout")
+
+    assert client.get("/admin/dashboard").status_code == 200
+    assert _unused_reset_tokens(user_id) == 1
+
+
+def test_login_page_clears_a_revoked_cookie_instead_of_reissuing_it(app):
+    _, _, old_cookie = _login_then_change_password(app, "login-revoked@test.local")
+
+    other = app.test_client()
+    other.set_cookie("session", old_cookie)
+    assert other.get("/login").status_code == 200
+    reissued = other.get_cookie("session")
+    if reissued is not None and reissued.value:
+        data = app.session_interface.get_signing_serializer(app).loads(reissued.value)
+        assert "user_id" not in data

@@ -119,13 +119,24 @@ ROLE_DASHBOARDS = {
 }
 
 
+def _epoch_of(invalidated_at) -> str | None:
+    return invalidated_at.isoformat() if invalidated_at else None
+
+
 def _stamp_session(user):
     session["user_id"] = str(user.id)
-    session["session_epoch"] = (
-        user.sessions_invalidated_at.isoformat()
-        if user.sessions_invalidated_at
-        else None
-    )
+    session["session_epoch"] = _epoch_of(user.sessions_invalidated_at)
+
+
+def session_is_live(user_id) -> bool:
+    """Le cookie porte-t-il l'époque de session courante du compte ?
+
+    L'époque est relue en base : un objet User déjà chargé dans la session
+    ORM peut porter une valeur antérieure à une révocation.
+    """
+    query = select(User.sessions_invalidated_at).where(User.id == user_id)
+    row = get_db().execute(query).one_or_none()
+    return row is not None and session.get("session_epoch") == _epoch_of(row[0])
 
 
 @auth_bp.route("/login", methods=["GET", "POST"])
@@ -502,7 +513,9 @@ def signup_invite(token: str):
 @auth_bp.route("/logout", methods=["POST"])
 def logout():
     user_id = session.get("user_id")
-    if user_id:
+    # Un cookie d'une époque révolue est seulement vidé : il ne doit pas
+    # fermer les sessions ouvertes depuis.
+    if user_id and session_is_live(user_id):
         db = get_db()
         user = db.scalar(select(User).where(User.id == user_id))
         if user is not None:
