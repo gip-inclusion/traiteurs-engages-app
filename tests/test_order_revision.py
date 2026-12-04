@@ -237,6 +237,32 @@ def test_accept_switches_the_order_to_the_new_version(session):
     assert order.quote.lines[0].quantity == Decimal("25")
 
 
+def test_revised_order_can_be_delivered_and_invoiced(session, monkeypatch):
+    """Après une modification acceptée, la commande porte le nouveau devis,
+    accepté : livraison et facturation restent possibles."""
+    from services import stripe_service
+
+    order_id = _seed_order(session)
+    revision = _start_and_send(session, order_id)
+    workflow.accept_order_revision(session, order_id=order_id, user=_alice(session))
+
+    order = workflow.mark_delivered(
+        session, order_id=order_id, caterer=_caterer(session)
+    )
+    assert order.status == OrderStatus.delivered
+    assert order.quote_id == revision.id
+
+    class _ReachedStripe(Exception):
+        pass
+
+    def _stop(*a, **kw):
+        raise _ReachedStripe
+
+    monkeypatch.setattr(stripe_service, "get_or_create_customer", _stop)
+    with pytest.raises(_ReachedStripe):
+        stripe_service.create_invoice_for_order(session, order)
+
+
 def test_refuse_keeps_the_original_order(session):
     order_id = _seed_order(session)
     original_quote_id = session.get(Order, order_id).quote_id
@@ -255,6 +281,28 @@ def test_refuse_keeps_the_original_order(session):
     )
     assert nxt.status == QuoteStatus.draft
     assert nxt.reference != revision.reference
+
+
+def test_sent_revision_cannot_be_refused_as_a_request_quote(session):
+    """La modification se refuse sur la commande, pas comme un devis de la
+    demande, close depuis l'acceptation."""
+    order_id = _seed_order(session)
+    revision = _start_and_send(session, order_id)
+
+    with pytest.raises(workflow.QuoteNotAvailable):
+        workflow.refuse_quote(
+            session,
+            request_id=revision.quote_request_id,
+            quote_id=revision.id,
+            user=_alice(session),
+            reason=None,
+        )
+    assert revision.status == QuoteStatus.sent
+
+    workflow.refuse_order_revision(
+        session, order_id=order_id, user=_alice(session), reason=None
+    )
+    assert revision.status == QuoteStatus.refused
 
 
 def test_accept_after_delivery_date_is_refused(session):

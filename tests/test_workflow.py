@@ -142,13 +142,13 @@ def test_refuse_quote_for_other_company_raises_request_not_found(session):
         )
 
 
-def test_refuse_unknown_quote_raises_quote_not_found(session):
+def test_refuse_unknown_quote_raises_quote_not_available(session):
     from sqlalchemy import select
 
     qr_id, _ = _seed_qr_with_quotes(session, statuses=[QuoteStatus.sent])
     alice = session.scalar(select(User).where(User.email == "alice@test.local"))
 
-    with pytest.raises(workflow.QuoteNotFound):
+    with pytest.raises(workflow.QuoteNotAvailable):
         workflow.refuse_quote(
             session,
             request_id=qr_id,
@@ -203,6 +203,60 @@ def test_accept_draft_quote_raises_not_available(session):
     with pytest.raises(workflow.QuoteNotAvailable):
         workflow.accept_quote(session, request_id=qr_id, quote_id=qids[0], user=alice)
     assert session.scalar(select(Order).where(Order.quote_id == qids[0])) is None
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        QuoteStatus.draft,
+        QuoteStatus.accepted,
+        QuoteStatus.refused,
+        QuoteStatus.expired,
+        QuoteStatus.superseded,
+    ],
+)
+def test_refuse_quote_rejects_quotes_that_are_not_open(session, status):
+    from sqlalchemy import select
+
+    qr_id, qids = _seed_qr_with_quotes(session, statuses=[status])
+    alice = session.scalar(select(User).where(User.email == "alice@test.local"))
+
+    with pytest.raises(workflow.QuoteNotAvailable):
+        workflow.refuse_quote(
+            session, request_id=qr_id, quote_id=qids[0], user=alice, reason=None
+        )
+    assert session.get(Quote, qids[0]).status == status
+    assert session.get(QuoteRequest, qr_id).status == (
+        QuoteRequestStatus.sent_to_caterers
+    )
+
+
+@pytest.mark.parametrize("refused_index", [0, 1])
+def test_refuse_quote_rejected_once_a_quote_was_accepted(session, refused_index):
+    """Ni le devis accepté ni celui écarté par l'acceptation ne se refusent :
+    la demande est close et la commande reste la référence."""
+    from sqlalchemy import select
+
+    qr_id, qids = _seed_qr_with_quotes(
+        session, statuses=[QuoteStatus.sent, QuoteStatus.sent]
+    )
+    alice = session.scalar(select(User).where(User.email == "alice@test.local"))
+    order = workflow.accept_quote(
+        session, request_id=qr_id, quote_id=qids[0], user=alice
+    )
+    session.flush()
+
+    with pytest.raises(workflow.QuoteNotAvailable):
+        workflow.refuse_quote(
+            session,
+            request_id=qr_id,
+            quote_id=qids[refused_index],
+            user=alice,
+            reason=None,
+        )
+    assert session.get(Quote, qids[0]).status == QuoteStatus.accepted
+    assert session.get(QuoteRequest, qr_id).status == QuoteRequestStatus.completed
+    assert order.status == OrderStatus.confirmed
 
 
 def test_accept_refused_quote_raises_not_available(session):
@@ -972,3 +1026,59 @@ def test_invoice_goes_to_an_active_admin_once_the_acceptor_has_left(
     with pytest.raises(_StopBeforeStripe):
         stripe_service.create_invoice_for_order(session, order)
     assert billed and billed[0].id == admin.id
+
+
+@pytest.mark.parametrize("status", [QuoteStatus.refused, QuoteStatus.superseded])
+def test_mark_delivered_requires_an_accepted_quote(session, status):
+    order_id, caterer = _seed_confirmed_order(session)
+    order = session.get(Order, order_id)
+    order.quote.status = status
+    session.flush()
+
+    with pytest.raises(workflow.OrderNotFound):
+        workflow.mark_delivered(session, order_id=order_id, caterer=caterer)
+    assert order.status == OrderStatus.confirmed
+
+
+def _forbid_stripe(monkeypatch):
+    from services import stripe_service
+
+    def _no_stripe(*a, **kw):
+        raise AssertionError("Stripe must not be called")
+
+    monkeypatch.setattr(stripe_service, "get_or_create_customer", _no_stripe)
+
+
+def test_invoice_requires_an_accepted_quote(session, monkeypatch):
+    from services import stripe_service
+
+    _forbid_stripe(monkeypatch)
+    order_id, _ = _seed_confirmed_order(session)
+    order = session.get(Order, order_id)
+    order.status = OrderStatus.delivered
+    order.quote.status = QuoteStatus.refused
+    session.flush()
+
+    with pytest.raises(stripe_service.InvoiceQuoteNotAccepted):
+        stripe_service.create_invoice_for_order(session, order)
+
+
+def test_invoice_task_gives_up_when_the_quote_is_not_accepted(session, monkeypatch):
+    """Pas de nouvel essai : la tâche se termine sans lever."""
+    import contextlib
+
+    import database
+    from services.billing_tasks import send_invoice_for_order
+
+    _forbid_stripe(monkeypatch)
+    order_id, _ = _seed_confirmed_order(session)
+    order = session.get(Order, order_id)
+    order.status = OrderStatus.invoicing
+    order.quote.status = QuoteStatus.refused
+    session.flush()
+    monkeypatch.setattr(
+        database, "get_session", contextlib.contextmanager(lambda: (yield session))
+    )
+
+    send_invoice_for_order(str(order_id))
+    assert order.status == OrderStatus.invoicing

@@ -14,6 +14,7 @@ from models import (
     OrderStatus,
     Payment,
     PaymentStatus,
+    QuoteStatus,
 )
 from services.notifications import company_admin_users, is_active_company_member
 from services.quotes import calculate_quote_totals, derive_invoice_reference
@@ -152,8 +153,24 @@ def _invoice_recipient(session, order: Order):
     return admins[0]
 
 
+class InvoiceQuoteNotAccepted(Exception):
+    """Le devis de la commande n'est pas (ou plus) au statut accepté."""
+
+
 def create_invoice_for_order(session, order: Order) -> dict[str, Any]:
     quote = order.quote
+    # La facture reprend les lignes du devis : seul un devis accepté en fait foi.
+    if quote.status != QuoteStatus.accepted:
+        _billing_logger.error(
+            "invoice_quote_not_accepted",
+            extra={
+                "event": "invoice_quote_not_accepted",
+                "order_id": str(order.id),
+                "quote_id": str(quote.id),
+                "quote_status": QuoteStatus(quote.status).value,
+            },
+        )
+        raise InvoiceQuoteNotAccepted
     caterer = quote.caterer
     client_user = _invoice_recipient(session, order)
 

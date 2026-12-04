@@ -578,8 +578,11 @@ def register(bp):
                 user=g.current_user,
                 reason=form.refusal_reason.data or None,
             )
-        except (workflow.RequestNotFound, workflow.QuoteNotFound):
+        except workflow.RequestNotFound:
             abort(404)
+        except workflow.QuoteNotAvailable:
+            flash("Ce devis n'est plus disponible.", "error")
+            return redirect(url_for("client.request_detail", request_id=request_id))
         db.commit()
 
         flash("Devis refuse.", "info")
