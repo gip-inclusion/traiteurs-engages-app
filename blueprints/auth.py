@@ -22,6 +22,7 @@ from database import get_db
 from extensions import limiter
 from models import (
     Caterer,
+    CatererStructureType,
     Company,
     CompanyEmployee,
     CompanyService,
@@ -218,6 +219,25 @@ def signup():
             flash(password_error, "error")
             return render_template("auth/signup.html")
 
+        # Tout ce qui peut refuser l'inscription sans regarder la base passe
+        # avant la recherche de l'adresse : sinon le message d'erreur dit si
+        # l'adresse a déjà un compte.
+        if role not in ("client_admin", "caterer"):
+            flash("Type de compte invalide.", "error")
+            return render_template("auth/signup.html")
+
+        caterer_name = request.form.get("caterer_name", "").strip()
+        structure_type = request.form.get("structure_type", "").strip()
+        if role == "caterer" and not all([caterer_name, structure_type]):
+            flash(
+                "Le nom du traiteur et le type de structure sont obligatoires.",
+                "error",
+            )
+            return render_template("auth/signup.html")
+        if role == "caterer" and structure_type not in set(CatererStructureType):
+            flash("Type de structure invalide.", "error")
+            return render_template("auth/signup.html")
+
         password_hash = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
 
         db = get_db()
@@ -324,19 +344,10 @@ def signup():
             )
             return redirect(url_for("client.settings"))
 
-        elif role == "caterer":
-            caterer_name = request.form.get("caterer_name", "").strip()
-            structure_type = request.form.get("structure_type", "").strip()
+        else:
             address = request.form.get("address", "").strip()
             city = request.form.get("city", "").strip()
             zip_code = request.form.get("zip_code", "").strip()
-
-            if not all([caterer_name, structure_type]):
-                flash(
-                    "Le nom du traiteur et le type de structure sont obligatoires.",
-                    "error",
-                )
-                return render_template("auth/signup.html")
 
             invoice_prefix = generate_invoice_prefix(db)
             caterer = Caterer(
@@ -382,10 +393,6 @@ def signup():
             )
             flash("Votre compte traiteur a ete cree avec succes.", "success")
             return redirect(url_for("caterer.dashboard"))
-
-        else:
-            flash("Type de compte invalide.", "error")
-            return render_template("auth/signup.html")
 
     return render_template("auth/signup.html")
 
