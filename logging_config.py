@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import logging.config
 import os
+import re
 import time
 import uuid
 from contextvars import ContextVar
@@ -48,6 +49,35 @@ def _new_span_id() -> str:
 
 def _all_hex(s: str) -> bool:
     return bool(s) and all(c in _HEX for c in s.lower())
+
+
+# Les liens de réinitialisation et d'invitation portent leur jeton dans le
+# chemin : on le masque avant d'écrire l'URL ou le Referer dans le journal
+# d'accès.
+_TOKEN_PATHS = re.compile(r"(/(?:reset-password|signup/invite)/)[^/?#\s]+")
+
+
+def redact_token_paths(value: str | None) -> str | None:
+    return _TOKEN_PATHS.sub(r"\1<jeton>", value) if value else value
+
+
+class HideActorArguments(logging.Filter):
+    """Le worker dramatiq écrit le message complet (arguments compris) quand
+    une tâche échoue ; pour un courriel, ce sont le corps et ses liens. On
+    n'en garde que l'acteur et l'identifiant du message."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        from dramatiq import Message
+        from dramatiq.broker import MessageProxy
+
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                f"{arg.actor_name}({arg.message_id})"
+                if isinstance(arg, (Message, MessageProxy))
+                else arg
+                for arg in record.args
+            )
+        return True
 
 
 def _parse_traceparent(value: str | None) -> tuple[str | None, str | None]:
@@ -227,10 +257,10 @@ def install_request_id_hooks(app) -> None:
             "event": "http_request",
             "http": {
                 "method": request.method,
-                "url": request.path,
+                "url": redact_token_paths(request.path),
                 "status_code": response.status_code,
                 "useragent": request.headers.get("User-Agent"),
-                "referer": request.headers.get("Referer"),
+                "referer": redact_token_paths(request.headers.get("Referer")),
             },
             "endpoint": request.endpoint,
             "duration_ms": duration_ms,
@@ -262,7 +292,7 @@ def install_request_id_hooks(app) -> None:
                 "event": "unhandled_exception",
                 "endpoint": request.endpoint,
                 "method": request.method,
-                "path": request.path,
+                "path": redact_token_paths(request.path),
                 "exc_type": exception.__class__.__name__,
             },
         )

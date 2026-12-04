@@ -186,12 +186,12 @@ def send_email_sync(
 
     api_key = config.BREVO_API_KEY
     if not api_key:
+        # Ni le corps ni les destinataires : le corps porte les liens de
+        # réinitialisation et d'invitation.
         logger.info(
-            "BREVO_API_KEY unset; would have sent email "
-            "(subject=%r, to=%s, body_excerpt=%r)",
+            "BREVO_API_KEY unset; would have sent email (subject=%r, recipients=%d)",
             payload["subject"],
-            [r["email"] for r in recipients],
-            payload["textContent"][:500],
+            len(recipients),
         )
         return
 

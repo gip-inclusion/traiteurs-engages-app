@@ -134,3 +134,66 @@ def _reset_contextvars():
     _TRACE_ID.set(None)
     _SPAN_ID.set(None)
     _BOUND.set({})
+
+
+@pytest.mark.parametrize(
+    "path", ["/reset-password/SeCrEtToKeN123", "/signup/invite/SeCrEtToKeN123"]
+)
+def test_access_log_redacts_tokens_in_path_and_referer(app, client, caplog, path):
+    """Le jeton d'un lien de réinitialisation ou
+    d'invitation n'est écrit ni dans l'URL ni dans le Referer journalisés."""
+    with caplog.at_level(logging.INFO, logger="app.request"):
+        client.get(path, headers={"Referer": f"https://example.test{path}?x=1"})
+
+    rec = _capture_record(caplog, "http_request")
+    assert rec is not None
+    assert "SeCrEtToKeN123" not in rec.http["url"]
+    assert "SeCrEtToKeN123" not in rec.http["referer"]
+    assert rec.http["url"].endswith("/<jeton>")
+
+
+def test_redaction_leaves_other_paths_alone():
+    from logging_config import redact_token_paths
+
+    assert redact_token_paths("/client/requests/42") == "/client/requests/42"
+    assert redact_token_paths(None) is None
+
+
+def test_every_token_route_is_redacted(app):
+    """Une nouvelle route portant un `<token>` doit être ajoutée à la regex."""
+    from logging_config import redact_token_paths
+
+    token_rules = [r.rule for r in app.url_map.iter_rules() if "token" in r.arguments]
+    assert token_rules
+    for rule in token_rules:
+        path = rule.replace("<token>", "SeCrEtToKeN123")
+        assert "SeCrEtToKeN123" not in redact_token_paths(path), rule
+
+
+def test_failed_task_log_keeps_arguments_out(caplog):
+    import dramatiq
+    from dramatiq import Worker
+
+    from services.billing_tasks import broker
+
+    @dramatiq.actor(max_retries=0, actor_name="test_failing_with_secret")
+    def failing(*, html):
+        raise RuntimeError("boom")
+
+    worker = Worker(broker, worker_timeout=100)
+    worker.start()
+    try:
+        with caplog.at_level(logging.ERROR, logger="dramatiq"):
+            message = failing.send(html="https://exemple.test/reset-password/SECRET")
+            broker.join(failing.queue_name)
+            worker.join()
+    finally:
+        worker.stop()
+        broker.actors.pop("test_failing_with_secret", None)
+
+    failures = [
+        r for r in caplog.records if "Failed to process message" in r.getMessage()
+    ]
+    assert failures
+    assert "SECRET" not in caplog.text
+    assert message.message_id in failures[0].getMessage()
