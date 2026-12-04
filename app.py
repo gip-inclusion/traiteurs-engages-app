@@ -123,7 +123,7 @@ def create_app():
 
     from blueprints.admin import admin_bp
     from blueprints.api import api_bp
-    from blueprints.auth import auth_bp
+    from blueprints.auth import auth_bp, session_is_live
     from blueprints.caterer import caterer_bp
     from blueprints.client import client_bp
     from blueprints.content import content_bp
@@ -223,15 +223,9 @@ def create_app():
             if user and not user.is_active:
                 session.clear()
                 user = None
-            if user:
-                stamped = session.get("session_epoch")
-                live_at = db.scalar(
-                    select(User.sessions_invalidated_at).where(User.id == user_id)
-                )
-                live = live_at.isoformat() if live_at else None
-                if stamped != live:
-                    session.clear()
-                    user = None
+            if user and not session_is_live(user_id):
+                session.clear()
+                user = None
             g.current_user = user
 
     @app.after_request
