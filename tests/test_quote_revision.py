@@ -9,6 +9,7 @@ from models import (
     Caterer,
     CatererStructureType,
     Company,
+    Notification,
     QRCStatus,
     Quote,
     QuoteLine,
@@ -34,7 +35,33 @@ def session(app):
         s.close()
 
 
-def _seed_sent_quote(s, *, prior_transmitted: int = 1):
+def _new_caterer(s, name: str) -> Caterer:
+    caterer = Caterer(
+        name=f"{name} {uuid.uuid4().hex[:6]}",
+        siret=uuid.uuid4().hex[:14],
+        structure_type=CatererStructureType.ESAT,
+        invoice_prefix=uuid.uuid4().hex[:8].upper(),
+        is_validated=True,
+    )
+    s.add(caterer)
+    s.flush()
+    return caterer
+
+
+def _draft_quote(s, qr_id, caterer: Caterer) -> Quote:
+    quote = Quote(
+        quote_request_id=qr_id,
+        caterer_id=caterer.id,
+        reference=f"DEVIS-{caterer.invoice_prefix}-{uuid.uuid4().hex[:6]}",
+        total_amount_ht=Decimal("90"),
+        status=QuoteStatus.draft,
+    )
+    s.add(quote)
+    s.flush()
+    return quote
+
+
+def _seed_sent_quote(s, *, prior_transmitted: int = 1, caterer=None):
     acme = s.scalar(select(Company).where(Company.siret == "12345678901234"))
     alice = s.scalar(select(User).where(User.email == "alice@test.local"))
     qr = QuoteRequest(
@@ -51,15 +78,7 @@ def _seed_sent_quote(s, *, prior_transmitted: int = 1):
     s.flush()
 
     for i in range(max(0, prior_transmitted - 1)):
-        c = Caterer(
-            name=f"Filler {i} {uuid.uuid4().hex[:6]}",
-            siret=f"77{uuid.uuid4().hex[:12]}",
-            structure_type=CatererStructureType.ESAT,
-            invoice_prefix=f"F{i}{uuid.uuid4().hex[:4]}",
-            is_validated=True,
-        )
-        s.add(c)
-        s.flush()
+        c = _new_caterer(s, f"Filler {i}")
         s.add(
             QuoteRequestCaterer(
                 quote_request_id=qr.id,
@@ -79,15 +98,7 @@ def _seed_sent_quote(s, *, prior_transmitted: int = 1):
         )
     s.flush()
 
-    caterer = Caterer(
-        name=f"Mine {uuid.uuid4().hex[:6]}",
-        siret=f"88{uuid.uuid4().hex[:12]}",
-        structure_type=CatererStructureType.ESAT,
-        invoice_prefix=f"M{uuid.uuid4().hex[:5]}",
-        is_validated=True,
-    )
-    s.add(caterer)
-    s.flush()
+    caterer = caterer or _new_caterer(s, "Mine")
     s.add(
         QuoteRequestCaterer(
             quote_request_id=qr.id,
@@ -99,7 +110,7 @@ def _seed_sent_quote(s, *, prior_transmitted: int = 1):
     quote = Quote(
         quote_request_id=qr.id,
         caterer_id=caterer.id,
-        reference=f"DEVIS-{caterer.invoice_prefix}-2026-001",
+        reference=f"DEVIS-{caterer.invoice_prefix}-{uuid.uuid4().hex[:8]}",
         total_amount_ht=Decimal("250"),
         amount_per_person=Decimal("25"),
         notes="Devis initial",
@@ -242,3 +253,90 @@ def test_revision_allowed_even_when_three_already_transmitted(session):
         )
     )
     assert qrc.status == QRCStatus.transmitted_to_client
+
+
+def test_second_quote_from_same_caterer_does_not_take_a_slot(session):
+    """Un second devis (hors révision) du même traiteur ne doit pas occuper
+    une des trois places."""
+    qr_id, caterer, _ = _seed_sent_quote(session, prior_transmitted=2)
+
+    third = _new_caterer(session, "Third")
+    session.add(
+        QuoteRequestCaterer(
+            quote_request_id=qr_id, caterer_id=third.id, status=QRCStatus.selected
+        )
+    )
+
+    second = _draft_quote(session, qr_id, caterer)
+    with pytest.raises(workflow.QuoteAlreadySent):
+        workflow.submit_quote(
+            session, request_id=qr_id, quote_id=second.id, caterer=caterer
+        )
+    assert second.status == QuoteStatus.draft
+
+    third_quote = _draft_quote(session, qr_id, third)
+    workflow.submit_quote(
+        session, request_id=qr_id, quote_id=third_quote.id, caterer=third
+    )
+    assert third_quote.status == QuoteStatus.sent
+    third_qrc = session.scalar(
+        select(QuoteRequestCaterer).where(
+            QuoteRequestCaterer.quote_request_id == qr_id,
+            QuoteRequestCaterer.caterer_id == third.id,
+        )
+    )
+    assert third_qrc.status == QRCStatus.transmitted_to_client
+    assert third_qrc.response_rank == 3
+
+
+def test_send_route_keeps_second_quote_as_draft(client, login):
+    from database import session_factory
+
+    s = session_factory()
+    try:
+        cook = s.scalar(select(Caterer).where(Caterer.siret == "98765432109876"))
+        qr_id, _, _ = _seed_sent_quote(s, caterer=cook)
+        second_id = _draft_quote(s, qr_id, cook).id
+        s.commit()
+    finally:
+        s.close()
+
+    try:
+        login("cook@test.local")
+        r = client.post(f"/caterer/requests/{qr_id}/quote/{second_id}/send")
+        assert r.status_code == 302
+        assert r.headers["Location"].endswith(f"/caterer/requests/{qr_id}")
+        with client.session_transaction() as sess:
+            assert any("Modifier mon devis" in msg for _, msg in sess["_flashes"])
+
+        s = session_factory()
+        try:
+            assert s.get(Quote, second_id).status == QuoteStatus.draft
+        finally:
+            s.close()
+    finally:
+        _delete_seeded_request(qr_id)
+
+
+def _delete_seeded_request(qr_id):
+    from database import session_factory
+
+    s = session_factory()
+    try:
+        quote_ids = select(Quote.id).where(Quote.quote_request_id == qr_id)
+        s.execute(
+            Notification.__table__.delete().where(
+                Notification.related_entity_id.in_(quote_ids)
+            )
+        )
+        s.execute(QuoteLine.__table__.delete().where(QuoteLine.quote_id.in_(quote_ids)))
+        s.execute(Quote.__table__.delete().where(Quote.quote_request_id == qr_id))
+        s.execute(
+            QuoteRequestCaterer.__table__.delete().where(
+                QuoteRequestCaterer.quote_request_id == qr_id
+            )
+        )
+        s.execute(QuoteRequest.__table__.delete().where(QuoteRequest.id == qr_id))
+        s.commit()
+    finally:
+        s.close()
