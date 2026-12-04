@@ -179,17 +179,17 @@
               <p class="text-sm font-bold text-text">Invitation active pour {{ e.first_name }} {{ e.last_name }}</p>
             </div>
             <p class="text-xs text-mute mb-3">
-              Le lien d'invitation a été affiché à la génération. Pour récupérer un nouveau lien, cliquez sur « Régénérer » ci-dessous.
+              Le lien d'invitation a été envoyé à {{ e.email }}. Pour lui envoyer un nouveau lien, cliquez sur « Renvoyer » ci-dessous.
             </p>
             <div class="flex items-center gap-3 text-xs">
               <span class="text-mute">
                 {% if e.invited_at %}
-                Généré le {{ e.invited_at.strftime('%d/%m/%Y à %H:%M') }} · expire dans 7 jours
+                Envoyé le {{ e.invited_at.strftime('%d/%m/%Y à %H:%M') }} · expire dans 7 jours
                 {% endif %}
               </span>
               <form method="POST" action="{{ url_for('client.team_employee_invite', employee_id=e.id) }}" class="inline">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button type="submit" class="font-bold hover:opacity-70 transition-opacity text-navy">Régénérer</button>
+                <button type="submit" class="font-bold hover:opacity-70 transition-opacity text-navy">Renvoyer</button>
               </form>
               <form method="POST" action="{{ url_for('client.team_employee_invite_revoke', employee_id=e.id) }}" class="inline">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -297,56 +297,6 @@
         </form>
       </div>
     </div>
-
-
-
-    {% if invite_employee and invite_raw_token %}
-    {% set invite_url = url_for('auth.signup_invite', token=invite_raw_token, _external=True) %}
-    <div id="modal-employee-invite-link" class="fixed inset-0 z-50 flex items-center justify-center p-4"
-         style="background-color:rgba(0,0,0,0.5);" data-backdrop-dismiss>
-      <div class="bg-white rounded-xl shadow-2xl w-full flex flex-col" style="max-width:560px;">
-        <div class="flex items-center justify-between gap-3 p-6 border-b" style="border-color:var(--c-border-soft);">
-          <div class="flex items-center gap-3" style="min-width:0;">
-            <div class="rounded-lg flex items-center justify-center bg-navy-soft" style="width:2.5rem;height:2.5rem;flex-shrink:0;">
-              <i data-lucide="link-2" class="w-5 h-5 text-navy"></i>
-            </div>
-            <h3 class="font-display font-bold text-lg text-black">Lien d'invitation pr&#234;t</h3>
-          </div>
-          <button type="button" data-action="dialog-close" data-target="modal-employee-invite-link"
-                  class="text-mute-soft hover:text-black transition-colors" aria-label="Fermer" style="flex-shrink:0;">
-            <i data-lucide="x" class="w-4 h-4"></i>
-          </button>
-        </div>
-
-        <div class="p-6">
-          <p class="text-sm mb-4 text-text" style="line-height:1.6;">
-            Copiez le lien ci-dessous et envoyez le &#224; votre collaborateur pour qu'il active son compte.
-          </p>
-          <div class="flex items-stretch gap-2 mb-3">
-            <input type="text" id="invite-modal-url" value="{{ invite_url }}" readonly
-              class="w-full border rounded-lg px-3 py-2 text-xs font-mono text-text-soft outline-none border-default bg-cream"
-              style="cursor:text;">
-            <button type="button"
-                    data-action="copy-to-clipboard"
-                    data-target="invite-modal-url"
-                    data-copied-label="Copi&#233; !"
-                    class="rounded-full text-xs font-bold px-4 py-2 inline-flex items-center gap-1 btn-navy whitespace-nowrap">
-              <i data-lucide="copy" class="w-3.5 h-3.5"></i>
-              <span data-copy-label>Copier le lien</span>
-            </button>
-          </div>
-          <p class="text-xs text-mute">Le lien est valable 7 jours et ne peut &#234;tre utilis&#233; qu'une seule fois.</p>
-        </div>
-
-        <div class="p-6 border-t" style="border-color:var(--c-border-soft);flex-shrink:0;">
-          <button type="button" data-action="dialog-close" data-target="modal-employee-invite-link"
-                  class="w-full px-4 py-2.5 rounded-full text-xs font-bold btn-navy">
-            Fermer
-          </button>
-        </div>
-      </div>
-    </div>
-    {% endif %}
 
 </main>
 {% endblock %}
