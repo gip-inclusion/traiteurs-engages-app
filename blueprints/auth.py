@@ -2,6 +2,7 @@ import datetime
 import hashlib
 import logging
 import os
+import time
 
 import bcrypt
 from flask import (
@@ -513,6 +514,7 @@ def logout():
 
 
 FORGOT_LIMIT = "5 per hour"
+FORGOT_MIN_DURATION_S = 0.5
 RESET_LIMIT = "5 per hour"
 
 
@@ -524,10 +526,17 @@ def forgot_password():
 
     from services.password_reset import kick_off_reset
 
+    started = time.monotonic()
     email = (request.form.get("email") or "").strip()
     db = get_db()
-    kick_off_reset(db, email=email)
-    db.commit()
+    try:
+        kick_off_reset(db, email=email)
+        db.commit()
+    finally:
+        # Durée plancher, erreurs comprises : le travail propre à un compte
+        # actif (jeton, courriel, commit) ne doit pas se lire dans le temps
+        # de réponse.
+        time.sleep(max(0.0, FORGOT_MIN_DURATION_S - (time.monotonic() - started)))
     logger.info("password_reset_requested", extra={"event": "password_reset_requested"})
     return render_template("auth/forgot_password_sent.html", email=email)
 

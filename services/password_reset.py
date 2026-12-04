@@ -94,13 +94,15 @@ def consume_token(db: Session, *, raw_token: str, new_password: str) -> User:
 
 
 def kick_off_reset(db: Session, *, email: str) -> None:
+    # Même coût bcrypt pour toutes les adresses, avant toute branche.
+    bcrypt.hashpw(b"timing-noise", bcrypt.gensalt())
+
     user = db.scalar(select(User).where(User.email == (email or "").lower().strip()))
     blocked_membership = user is not None and user.membership_status in (
         MembershipStatus.pending,
         MembershipStatus.rejected,
     )
     if user is None or not user.is_active or blocked_membership:
-        bcrypt.hashpw(b"timing-noise", bcrypt.gensalt())
         return
 
     _invalidate_outstanding_tokens(db, user_id=user.id, now=datetime.datetime.utcnow())
