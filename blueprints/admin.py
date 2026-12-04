@@ -579,6 +579,9 @@ def caterer_invalidate(caterer_id):
     staff = db.scalars(select(User).where(User.caterer_id == caterer_id)).all()
     for member in staff:
         revoke_all_sessions(db, member)
+    from services.workflow import withdraw_caterer_quotes
+
+    withdraw_caterer_quotes(db, caterer=caterer)
     log_admin_action(
         db,
         g.current_user,

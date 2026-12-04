@@ -539,3 +539,24 @@ def test_message_received_skips_a_member_removed_from_the_company(
             message=_msg(), sender=_cook(session), recipient=leaver
         )
     assert captured_emails == []
+
+
+def test_no_transactional_email_to_a_suspended_caterer(app, session, captured_emails):
+    """Plus de courriel vers un traiteur suspendu."""
+    from services import email_triggers
+
+    order, caterer, cat_user = _seed_order_for_email(session)
+    qr, other_caterer, _users = _seed_qr_for_quote_request_received(session, n_users=1)
+    caterer.is_validated = False
+    other_caterer.is_validated = False
+    session.flush()
+
+    with app.app_context():
+        email_triggers.order_confirmed(session, order=order)
+        email_triggers.quote_request_received(
+            session, quote_request=qr, caterer=other_caterer
+        )
+        email_triggers.message_received(
+            message=_msg(), sender=_alice(session), recipient=cat_user
+        )
+    assert captured_emails == []

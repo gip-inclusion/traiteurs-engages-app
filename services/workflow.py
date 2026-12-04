@@ -207,6 +207,12 @@ def accept_quote(
     if accepted.valid_until and accepted.valid_until < datetime.date.today():
         raise QuoteExpired
 
+    # Un traiteur suspendu ne reçoit plus de commande, même sur un devis
+    # envoyé avant sa suspension.
+    caterer = db.get(Caterer, accepted.caterer_id)
+    if caterer is None or not caterer.is_validated:
+        raise QuoteNotAvailable
+
     accepted.status = QuoteStatus.accepted
 
     others = (
@@ -274,6 +280,60 @@ def accept_quote(
         },
     )
     return order
+
+
+def withdraw_caterer_quotes(db, *, caterer: Caterer) -> int:
+    """À la suspension d'un traiteur, ses devis encore ouverts deviennent
+    indisponibles et les clients concernés en sont prévenus.
+    Retourne le nombre de devis retirés."""
+    open_quotes = db.scalars(
+        select(Quote)
+        .join(QuoteRequest, Quote.quote_request_id == QuoteRequest.id)
+        .where(
+            Quote.caterer_id == caterer.id,
+            Quote.status == QuoteStatus.sent,
+            QuoteRequest.status == QuoteRequestStatus.sent_to_caterers,
+        )
+    ).all()
+    for quote in open_quotes:
+        quote.status = QuoteStatus.expired
+        quote.refusal_reason = "Traiteur retiré de la plateforme."
+        qr = quote.quote_request
+        notify_users(
+            db,
+            [qr.user_id, *company_admin_user_ids(db, qr.company_id)],
+            type="quote_withdrawn",
+            title="Devis retiré",
+            body=f"Le devis de {caterer.name} n'est plus disponible : ce "
+            "traiteur a été retiré de la plateforme.",
+            related_entity_type="quote_request",
+            related_entity_id=qr.id,
+        )
+
+    active_qrcs = db.scalars(
+        select(QuoteRequestCaterer)
+        .join(QuoteRequest, QuoteRequestCaterer.quote_request_id == QuoteRequest.id)
+        .where(
+            QuoteRequestCaterer.caterer_id == caterer.id,
+            QuoteRequestCaterer.status.in_(
+                (QRCStatus.selected, QRCStatus.transmitted_to_client)
+            ),
+            QuoteRequest.status == QuoteRequestStatus.sent_to_caterers,
+        )
+    ).all()
+    for qrc in active_qrcs:
+        qrc.status = QRCStatus.closed
+
+    _workflow_logger.info(
+        "caterer_quotes_withdrawn",
+        extra={
+            "event": "caterer_quotes_withdrawn",
+            "caterer_id": str(caterer.id),
+            "quotes_withdrawn": len(open_quotes),
+            "requests_closed": len(active_qrcs),
+        },
+    )
+    return len(open_quotes)
 
 
 def approve_quote_request(

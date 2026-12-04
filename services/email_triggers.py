@@ -145,6 +145,9 @@ def order_confirmed(db: Session, *, order: Order) -> None:
     if caterer is None or qr is None:
         return
 
+    if not caterer.is_validated:
+        return
+
     company = qr.company
     recipients = [u for u in (caterer.users or []) if u.is_active]
     if not recipients:
@@ -189,6 +192,8 @@ def quote_request_received(
     Mêmes garanties que `order_confirmed` : on charge les destinataires
     ici pour ne pas dépendre du caller, et on enqueue 1 mail par user
     (personnalisation + isolement d'un échec à un seul destinataire)."""
+    if not caterer.is_validated:
+        return
     recipients = db.scalars(
         select(User).where(
             User.caterer_id == caterer.id,
@@ -231,6 +236,8 @@ def quote_request_updated(
 ) -> None:
     """Email à chaque user actif du traiteur quand une demande qui lui a
     été transmise est modifiée par l'équipe."""
+    if not caterer.is_validated:
+        return
     recipients = db.scalars(
         select(User).where(
             User.caterer_id == caterer.id,
@@ -273,6 +280,8 @@ def quote_request_cancelled(
 ) -> None:
     """Email à chaque user actif du traiteur quand une demande qui lui a
     été transmise est annulée par l'équipe."""
+    if not caterer.is_validated:
+        return
     recipients = db.scalars(
         select(User).where(
             User.caterer_id == caterer.id,
@@ -334,6 +343,11 @@ def message_received(
     if recipient.role in (UserRole.client_admin, UserRole.client_user) and (
         recipient.company_id is None
         or recipient.membership_status in BLOCKED_MEMBERSHIP_STATUSES
+    ):
+        return
+    # Plus de courriel transactionnel vers un traiteur suspendu.
+    if recipient.role == UserRole.caterer and (
+        recipient.caterer is None or not recipient.caterer.is_validated
     ):
         return
     prefix = _MESSAGE_THREAD_PREFIX.get(recipient.role)
