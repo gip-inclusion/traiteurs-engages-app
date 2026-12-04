@@ -2,7 +2,7 @@ import datetime
 import hashlib
 import secrets
 
-from flask import flash, g, redirect, render_template, url_for
+from flask import abort, flash, g, redirect, render_template, url_for
 from sqlalchemy import func, select, update
 
 from blueprints.client._helpers import own_service_id
@@ -68,6 +68,58 @@ def _send_invite(db, employee) -> None:
     flash(f"Invitation envoyée à {employee.email}.", "success")
 
 
+def _remove_member(db, admin, target) -> None:
+    """Retire `target` de la structure de `admin` : accès révoqué, demandes
+    ouvertes et commandes non facturées transférées à `admin`, retrait
+    journalisé. Ne commite pas."""
+    target.membership_status = MembershipStatus.rejected
+    target.company_id = None
+    revoke_all_sessions(db, target)
+    # Les demandes encore ouvertes et les commandes pas encore
+    # facturées du membre passent à l'administrateur qui le
+    # retire : il en reçoit désormais les devis, les
+    # notifications et la facture.
+    handed_request_ids = db.scalars(
+        update(QuoteRequest)
+        .where(
+            QuoteRequest.company_id == admin.company_id,
+            QuoteRequest.user_id == target.id,
+            QuoteRequest.status.in_(_OPEN_REQUEST_STATUSES),
+        )
+        .values(user_id=admin.id)
+        .returning(QuoteRequest.id)
+    ).all()
+    company_quote_ids = (
+        select(Quote.id)
+        .join(QuoteRequest, Quote.quote_request_id == QuoteRequest.id)
+        .where(QuoteRequest.company_id == admin.company_id)
+    )
+    handed_order_ids = db.scalars(
+        update(Order)
+        .where(
+            Order.client_admin_id == target.id,
+            Order.status.in_(_UNBILLED_ORDER_STATUSES),
+            Order.quote_id.in_(company_quote_ids),
+        )
+        .values(client_admin_id=admin.id)
+        .returning(Order.id)
+        .execution_options(synchronize_session="fetch")
+    ).all()
+    log_admin_action(
+        db,
+        admin,
+        "company.member_remove",
+        target_type="user",
+        target_id=target.id,
+        extra={
+            "company_id": str(admin.company_id),
+            "was_admin": target.role == UserRole.client_admin,
+            "handed_quote_request_ids": [str(i) for i in handed_request_ids],
+            "handed_order_ids": [str(i) for i in handed_order_ids],
+        },
+    )
+
+
 def register(bp):
     @bp.route("/team")
     @login_required
@@ -88,12 +140,28 @@ def register(bp):
             )
         ).all()
 
+        # Un compte actif sans fiche n'apparaissait nulle part et ne pouvait
+        # pas être retiré par l'administrateur.
+        members_without_card = db.scalars(
+            select(User).where(
+                User.company_id == user.company_id,
+                User.membership_status == MembershipStatus.active,
+                ~User.id.in_(
+                    select(CompanyEmployee.user_id).where(
+                        CompanyEmployee.company_id == user.company_id,
+                        CompanyEmployee.user_id.is_not(None),
+                    )
+                ),
+            )
+        ).all()
+
         return render_template(
             "client/team.html",
             user=user,
             services=services,
             employees=employees,
             pending_users=pending_users,
+            members_without_card=members_without_card,
         )
 
     @bp.route("/team/services", methods=["POST"])
@@ -231,57 +299,33 @@ def register(bp):
         if employee.user_id:
             target = db.get(User, employee.user_id)
             if target is not None and target.company_id == user.company_id:
-                target.membership_status = MembershipStatus.rejected
-                target.company_id = None
-                revoke_all_sessions(db, target)
-                # Les demandes encore ouvertes et les commandes pas encore
-                # facturées du membre passent à l'administrateur qui le
-                # retire : il en reçoit désormais les devis, les
-                # notifications et la facture.
-                handed_request_ids = db.scalars(
-                    update(QuoteRequest)
-                    .where(
-                        QuoteRequest.company_id == user.company_id,
-                        QuoteRequest.user_id == target.id,
-                        QuoteRequest.status.in_(_OPEN_REQUEST_STATUSES),
-                    )
-                    .values(user_id=user.id)
-                    .returning(QuoteRequest.id)
-                ).all()
-                company_quote_ids = (
-                    select(Quote.id)
-                    .join(QuoteRequest, Quote.quote_request_id == QuoteRequest.id)
-                    .where(QuoteRequest.company_id == user.company_id)
-                )
-                handed_order_ids = db.scalars(
-                    update(Order)
-                    .where(
-                        Order.client_admin_id == target.id,
-                        Order.status.in_(_UNBILLED_ORDER_STATUSES),
-                        Order.quote_id.in_(company_quote_ids),
-                    )
-                    .values(client_admin_id=user.id)
-                    .returning(Order.id)
-                    .execution_options(synchronize_session="fetch")
-                ).all()
-                log_admin_action(
-                    db,
-                    user,
-                    "company.member_remove",
-                    target_type="user",
-                    target_id=target.id,
-                    extra={
-                        "company_id": str(user.company_id),
-                        "was_admin": target.role == UserRole.client_admin,
-                        "handed_quote_request_ids": [
-                            str(i) for i in handed_request_ids
-                        ],
-                        "handed_order_ids": [str(i) for i in handed_order_ids],
-                    },
-                )
+                _remove_member(db, user, target)
         db.delete(employee)
         db.commit()
         flash("Employe supprime.", "success")
+        return redirect(url_for("client.team"))
+
+    @bp.route("/team/members/<uuid:user_id>/remove", methods=["POST"])
+    @login_required
+    @role_required("client_admin")
+    def team_member_remove(user_id):
+        admin = g.current_user
+        db = get_db()
+        if user_id == admin.id:
+            flash("Vous ne pouvez pas vous retirer vous-même de la structure.", "error")
+            return redirect(url_for("client.team"))
+        target = db.scalar(
+            select(User).where(
+                User.id == user_id,
+                User.company_id == admin.company_id,
+                User.membership_status == MembershipStatus.active,
+            )
+        )
+        if target is None:
+            abort(404)
+        _remove_member(db, admin, target)
+        db.commit()
+        flash("Membre retire de la structure.", "success")
         return redirect(url_for("client.team"))
 
     @bp.route("/team/employees/<uuid:employee_id>/invite", methods=["POST"])
@@ -323,22 +367,20 @@ def register(bp):
         target_user = get_pending_user(user_id, admin.company_id)
         target_user.membership_status = MembershipStatus.active
 
+        # Une fiche n'est reprise que si elle désigne déjà ce compte. Une
+        # simple égalité d'adresse ne prouve pas que le demandeur contrôle
+        # la boîte : on crée alors une fiche distincte et l'invitation de la
+        # fiche existante reste valable.
         existing = db.scalar(
             select(CompanyEmployee).where(
                 CompanyEmployee.company_id == admin.company_id,
-                (
-                    (CompanyEmployee.user_id == target_user.id)
-                    | (CompanyEmployee.email == target_user.email)
-                ),
+                CompanyEmployee.user_id == target_user.id,
             )
         )
         if existing:
-            existing.user_id = target_user.id
             existing.first_name = target_user.first_name
             existing.last_name = target_user.last_name
             existing.email = target_user.email
-            existing.invite_token = None
-            existing.invited_at = None
         else:
             db.add(
                 CompanyEmployee(

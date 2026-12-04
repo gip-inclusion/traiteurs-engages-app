@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import bcrypt
 from email_validator import EmailNotValidError, validate_email
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from models import User
+from models import CompanyEmployee, User
 from services.audit import log_admin_action
 from services.password_reset import revoke_all_sessions
 
@@ -46,6 +46,14 @@ def apply_profile_form(db, user, form) -> str | None:
         return "Cette adresse e-mail ne peut pas être utilisée pour ce compte."
 
     user.email = new_email
+    # La fiche d'effectif suit l'adresse de connexion : sinon l'ancienne
+    # adresse, libérée, permettait à une seconde inscription de reprendre la
+    # fiche.
+    db.execute(
+        update(CompanyEmployee)
+        .where(CompanyEmployee.user_id == user.id)
+        .values(email=new_email)
+    )
     revoke_all_sessions(db, user)
     log_admin_action(
         db,

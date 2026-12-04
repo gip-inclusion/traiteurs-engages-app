@@ -216,3 +216,54 @@ def test_profile_without_the_phone_field_keeps_it(client, login):
         assert _get_user(email).phone == "0601020304"
     finally:
         _set_phone(email, None)
+
+
+def test_email_change_updates_the_linked_employee_card(client, login):
+    """La fiche d'effectif suit l'adresse de
+    connexion, l'ancienne adresse ne désigne plus la fiche."""
+    from database import session_factory
+    from models import CompanyEmployee
+
+    bob = _get_user("bob@test.local")
+    s = session_factory()
+    try:
+        card = CompanyEmployee(
+            company_id=bob.company_id,
+            first_name=bob.first_name,
+            last_name=bob.last_name,
+            email=bob.email,
+            user_id=bob.id,
+        )
+        s.add(card)
+        s.commit()
+        card_id = card.id
+    finally:
+        s.close()
+
+    new_email = "bob-moved@example.com"
+    try:
+        login("bob@test.local")
+        client.post(
+            "/client/profile",
+            data={
+                "first_name": bob.first_name,
+                "last_name": bob.last_name,
+                "email": new_email,
+                "current_password": "testpass",
+            },
+        )
+        s = session_factory()
+        try:
+            assert s.get(CompanyEmployee, card_id).email == new_email
+        finally:
+            s.close()
+    finally:
+        _reset_user("bob@test.local", new_email, bob.first_name, bob.last_name)
+        s = session_factory()
+        try:
+            s.execute(
+                CompanyEmployee.__table__.delete().where(CompanyEmployee.id == card_id)
+            )
+            s.commit()
+        finally:
+            s.close()
