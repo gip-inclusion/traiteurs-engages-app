@@ -410,7 +410,9 @@ def send_message():
                     "erreur technique. Reessayez dans quelques instants."
                 }
             ), 503
-        attachment_name = (upload.filename or "piece-jointe")[:255]
+        from services.uploads import display_name
+
+        attachment_name = display_name(upload.filename, attachment_url)
 
     msg = Message(
         thread_id=thread_id,
@@ -493,7 +495,12 @@ def message_attachment(message_id):
         abort(403)
 
     # Sanitize le nom pour le header (le filename vient de l'utilisateur).
-    download_name = (msg.attachment_name or "piece-jointe").replace('"', "")
+    # L'extension est recalculée depuis le fichier stocké, ce qui couvre
+    # aussi les pièces jointes enregistrées avec l'ancien format de nom.
+    from services.uploads import display_name
+
+    download_name = display_name(msg.attachment_name, msg.attachment_url)
+    download_name = download_name.replace('"', "")
     download_name = download_name.replace("\r", "").replace("\n", "")
 
     from services.uploads import (

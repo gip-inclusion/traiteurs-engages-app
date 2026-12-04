@@ -6,7 +6,6 @@ import uuid
 from botocore.exceptions import BotoCoreError, ClientError
 import pikepdf
 from PIL import Image
-from werkzeug.utils import secure_filename
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +15,7 @@ UPLOAD_DIR = os.path.join(
 )
 
 PUBLIC_UPLOAD_SUBFOLDERS = frozenset({"caterers"})
-MAX_FILENAME_LENGTH = 80
+MAX_DISPLAY_NAME_LENGTH = 255  # Message.attachment_name
 MAX_FILE_SIZE = 10 * 1024 * 1024
 
 _CONTENT_TYPES = {
@@ -190,9 +189,27 @@ def _validate(file):
         logger.warning("upload rejected: empty file")
         return None
 
-    clean = secure_filename(file.filename)[:MAX_FILENAME_LENGTH] or "file"
-    safe_name = f"{uuid.uuid4().hex}_{clean}"
-    return declared_ext, safe_name
+    # Le nom stocké ne reprend rien du nom envoyé : seule l'extension
+    # détectée par les octets magiques est conservée.
+    safe_name = f"{uuid.uuid4().hex}.{real_ext}"
+    return real_ext, safe_name
+
+
+def _stored_extension(url: str) -> str:
+    """Extension du fichier stocké, ou « bin » si elle n'est pas autorisée
+    (fichiers enregistrés avec l'ancien format de nom, tronqué)."""
+    name = url.rsplit("/", 1)[-1]
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    return ext if ext in ALLOWED_EXTENSIONS else "bin"
+
+
+def display_name(filename: str | None, stored_url: str) -> str:
+    """Nom proposé au téléchargement : celui de l'utilisateur, tronqué, suivi
+    de l'extension réelle du fichier stocké."""
+    ext = _stored_extension(stored_url)
+    stem = filename.rsplit(".", 1)[0] if filename and "." in filename else filename
+    stem = (stem or "").strip() or "piece-jointe"
+    return f"{stem[: MAX_DISPLAY_NAME_LENGTH - len(ext) - 1]}.{ext}"
 
 
 def _save_local(file, subfolder: str, safe_name: str) -> str:

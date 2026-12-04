@@ -264,3 +264,29 @@ def test_save_upload_still_returns_none_on_storage_failure(app, monkeypatch):
             stream=_png_upload(), filename="doc.png", content_type="image/png"
         )
         assert save_upload(upload, subfolder="messages") is None
+
+
+def test_long_attachment_name_keeps_its_real_extension(client, login):
+    """Un nom long à double extension, tronqué, garde l'extension réelle."""
+    login("admin@test.local")
+    alice_id = _user_id("alice@test.local")
+    r = client.post(
+        "/api/messages",
+        data={
+            "recipient_id": str(alice_id),
+            "body": "doc",
+            "file": (_png_upload(), "y" * 300 + ".html.png"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert r.status_code == 201, r.data
+    thread_id = uuid.UUID(r.get_json()["thread_id"])
+    try:
+        msg = _latest_message_with_attachment(thread_id)
+        assert msg.attachment_url.endswith(".png")
+        assert msg.attachment_name == "y" * 251 + ".png"
+        dl = client.get(f"/api/messages/{msg.id}/attachment")
+        assert dl.status_code == 200
+        assert msg.attachment_name in dl.headers["Content-Disposition"]
+    finally:
+        _cleanup_thread(thread_id)
