@@ -142,6 +142,12 @@ def _reencode_pdf(stream):
             del pdf.Root[pikepdf.Name.OpenAction]
         if pikepdf.Name.AA in pdf.Root:
             del pdf.Root[pikepdf.Name.AA]
+        # Métadonnées du document (titre, auteur, XMP) : texte libre inutile
+        # au destinataire.
+        if pikepdf.Name.Info in pdf.trailer:
+            del pdf.trailer[pikepdf.Name.Info]
+        if pikepdf.Name.Metadata in pdf.Root:
+            del pdf.Root[pikepdf.Name.Metadata]
         buf = io.BytesIO()
         pdf.save(buf)
         buf.seek(0)

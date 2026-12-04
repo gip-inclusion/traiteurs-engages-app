@@ -1,12 +1,14 @@
 import io
 import re
 
+import pikepdf
 import pytest
 from PIL import Image
 
 from services.uploads import (
     MAX_FILE_SIZE,
     _detect_real_type,
+    _reencode_pdf,
     _validate,
     display_name,
     save_upload,
@@ -170,3 +172,18 @@ def test_validate_names_the_file_after_its_real_type():
 )
 def test_display_name_uses_the_stored_extension(filename, stored_url, expected):
     assert display_name(filename, stored_url) == expected
+
+
+def test_reencode_pdf_strips_document_info_and_xmp_metadata():
+    marker = "titre-libre"
+    pdf = pikepdf.new()
+    pdf.add_blank_page()
+    pdf.docinfo["/Title"] = marker
+    with pdf.open_metadata() as meta:
+        meta["dc:title"] = marker
+    raw = io.BytesIO()
+    pdf.save(raw)
+    raw.seek(0)
+
+    cleaned = _reencode_pdf(raw).getvalue()
+    assert b"titre-libre" not in cleaned
