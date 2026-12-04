@@ -12,6 +12,7 @@ import stripe
 from sqlalchemy import select
 
 from logging_config import (
+    HideActorArguments,
     bind,
     get_trace_context,
     reset_trace_context,
@@ -62,6 +63,7 @@ def _make_broker():
 
 broker = _make_broker()
 dramatiq.set_broker(broker)
+logging.getLogger("dramatiq.worker.WorkerThread").addFilter(HideActorArguments())
 
 
 @dramatiq.actor(

@@ -61,6 +61,25 @@ def redact_token_paths(value: str | None) -> str | None:
     return _TOKEN_PATHS.sub(r"\1<jeton>", value) if value else value
 
 
+class HideActorArguments(logging.Filter):
+    """Le worker dramatiq écrit le message complet (arguments compris) quand
+    une tâche échoue ; pour un courriel, ce sont le corps et ses liens. On
+    n'en garde que l'acteur et l'identifiant du message."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        from dramatiq import Message
+        from dramatiq.broker import MessageProxy
+
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                f"{arg.actor_name}({arg.message_id})"
+                if isinstance(arg, (Message, MessageProxy))
+                else arg
+                for arg in record.args
+            )
+        return True
+
+
 def _parse_traceparent(value: str | None) -> tuple[str | None, str | None]:
     if not value:
         return None, None

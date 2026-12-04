@@ -168,3 +168,32 @@ def test_every_token_route_is_redacted(app):
     for rule in token_rules:
         path = rule.replace("<token>", "SeCrEtToKeN123")
         assert "SeCrEtToKeN123" not in redact_token_paths(path), rule
+
+
+def test_failed_task_log_keeps_arguments_out(caplog):
+    import dramatiq
+    from dramatiq import Worker
+
+    from services.billing_tasks import broker
+
+    @dramatiq.actor(max_retries=0, actor_name="test_failing_with_secret")
+    def failing(*, html):
+        raise RuntimeError("boom")
+
+    worker = Worker(broker, worker_timeout=100)
+    worker.start()
+    try:
+        with caplog.at_level(logging.ERROR, logger="dramatiq"):
+            message = failing.send(html="https://exemple.test/reset-password/SECRET")
+            broker.join(failing.queue_name)
+            worker.join()
+    finally:
+        worker.stop()
+        broker.actors.pop("test_failing_with_secret", None)
+
+    failures = [
+        r for r in caplog.records if "Failed to process message" in r.getMessage()
+    ]
+    assert failures
+    assert "SECRET" not in caplog.text
+    assert message.message_id in failures[0].getMessage()
