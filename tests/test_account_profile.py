@@ -216,3 +216,25 @@ def test_profile_without_the_phone_field_keeps_it(client, login):
         assert _get_user(email).phone == "0601020304"
     finally:
         _set_phone(email, None)
+
+
+@pytest.mark.parametrize("role", list(_ROUTES.keys()))
+def test_profile_refuses_phone_number_in_name(client, login, role):
+    """Même contrôle de forme qu'à l'inscription."""
+    email, post_url, _ = _ROUTES[role]
+    original = _get_user(email)
+    original_first, original_last = original.first_name, original.last_name
+    try:
+        login(email)
+        client.post(
+            post_url,
+            data={
+                "first_name": "Appelez le 0102030405",
+                "last_name": original_last,
+                "email": email,
+                "current_password": "",
+            },
+        )
+        assert _get_user(email).first_name == original_first
+    finally:
+        _reset_user(email, email, original_first, original_last)

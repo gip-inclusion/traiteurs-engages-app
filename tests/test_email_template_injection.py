@@ -118,6 +118,8 @@ def assert_inert(payloads, payload, *, count=1):
 
 @pytest.mark.parametrize("payload", PAYLOADS)
 def test_welcome_signup_first_name(app, session, brevo_payloads, payload):
+    """La salutation du courriel de bienvenue est fixe,
+    l'adresse n'étant pas encore vérifiée ; le prénom n'y figure pas."""
     from services import email_triggers
 
     alice = seeds._alice(session)
@@ -127,7 +129,9 @@ def test_welcome_signup_first_name(app, session, brevo_payloads, payload):
         email_triggers.welcome_signup(
             alice, role_kind="client", cta_path="/client/settings"
         )
-    assert_inert(brevo_payloads, payload)
+    assert len(brevo_payloads) == 1
+    for field in ("htmlContent", "textContent"):
+        assert OPEN not in brevo_payloads[0][field]
 
 
 @pytest.mark.parametrize("payload", PAYLOADS)
@@ -288,9 +292,11 @@ def _wipe_signup(email, siret):
         s.close()
 
 
-def test_signup_first_name_is_stored_literally_and_sent_inert(
+def test_signup_refuses_template_syntax_in_first_name(
     app, client, session, brevo_payloads
 ):
+    """Le prénom est contrôlé à l'inscription, une
+    syntaxe de gabarit n'atteint donc ni la base ni un courriel."""
     from sqlalchemy import select
 
     from models import User
@@ -312,14 +318,9 @@ def test_signup_first_name_is_stored_literally_and_sent_inert(
             },
             follow_redirects=False,
         )
-        assert resp.status_code in (302, 303), resp.data[:400]
-
-        created = session.scalar(select(User).where(User.email == email))
-        assert created is not None, "compte non créé"
-        # Le correctif ne touche pas au stockage : la base garde la chaîne brute.
-        assert created.first_name == wrap(payload)
-
-        assert_inert(brevo_payloads, payload)
+        assert resp.status_code == 200
+        assert session.scalar(select(User).where(User.email == email)) is None
+        assert brevo_payloads == []
     finally:
         _wipe_signup(email, siret)
 

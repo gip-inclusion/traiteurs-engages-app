@@ -422,8 +422,9 @@ def test_message_received_emails_caterer_recipient_with_caterer_cta(
     call = captured_emails[0]
     assert call["to"] == cook.email
     assert "message" in call["subject"].lower()
-    # Nom de l'expéditeur
+    # Nom de l'expéditeur, suivi de son rôle et de sa structure (V06)
     assert f"{alice.first_name} {alice.last_name}" in call["html"]
+    assert "client ACME Test" in call["html"]
     # Aperçu du corps
     assert "votre devis" in call["html"]
     # CTA vers la messagerie côté traiteur
@@ -539,3 +540,23 @@ def test_message_received_skips_a_member_removed_from_the_company(
             message=_msg(), sender=_cook(session), recipient=leaver
         )
     assert captured_emails == []
+
+
+def test_message_received_labels_staff_and_caterer_senders(
+    app, session, captured_emails
+):
+    """Un nom libre ne suffit pas à se faire passer
+    pour l'équipe ; le rôle de l'expéditeur est toujours indiqué."""
+    from sqlalchemy import select
+
+    from models import User
+    from services import email_triggers
+
+    admin = session.scalar(select(User).where(User.email == "admin@test.local"))
+    alice = _alice(session)
+    cook = _cook(session)
+    with app.app_context():
+        email_triggers.message_received(message=_msg(), sender=admin, recipient=alice)
+        email_triggers.message_received(message=_msg(), sender=cook, recipient=alice)
+    assert "équipe Les Traiteurs Engagés" in captured_emails[0]["text"]
+    assert "traiteur Test Caterer" in captured_emails[1]["html"]
