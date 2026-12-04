@@ -142,13 +142,13 @@ def test_refuse_quote_for_other_company_raises_request_not_found(session):
         )
 
 
-def test_refuse_unknown_quote_raises_quote_not_found(session):
+def test_refuse_unknown_quote_raises_quote_not_available(session):
     from sqlalchemy import select
 
     qr_id, _ = _seed_qr_with_quotes(session, statuses=[QuoteStatus.sent])
     alice = session.scalar(select(User).where(User.email == "alice@test.local"))
 
-    with pytest.raises(workflow.QuoteNotFound):
+    with pytest.raises(workflow.QuoteNotAvailable):
         workflow.refuse_quote(
             session,
             request_id=qr_id,
@@ -203,6 +203,60 @@ def test_accept_draft_quote_raises_not_available(session):
     with pytest.raises(workflow.QuoteNotAvailable):
         workflow.accept_quote(session, request_id=qr_id, quote_id=qids[0], user=alice)
     assert session.scalar(select(Order).where(Order.quote_id == qids[0])) is None
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        QuoteStatus.draft,
+        QuoteStatus.accepted,
+        QuoteStatus.refused,
+        QuoteStatus.expired,
+        QuoteStatus.superseded,
+    ],
+)
+def test_refuse_quote_rejects_quotes_that_are_not_open(session, status):
+    from sqlalchemy import select
+
+    qr_id, qids = _seed_qr_with_quotes(session, statuses=[status])
+    alice = session.scalar(select(User).where(User.email == "alice@test.local"))
+
+    with pytest.raises(workflow.QuoteNotAvailable):
+        workflow.refuse_quote(
+            session, request_id=qr_id, quote_id=qids[0], user=alice, reason=None
+        )
+    assert session.get(Quote, qids[0]).status == status
+    assert session.get(QuoteRequest, qr_id).status == (
+        QuoteRequestStatus.sent_to_caterers
+    )
+
+
+@pytest.mark.parametrize("refused_index", [0, 1])
+def test_refuse_quote_rejected_once_a_quote_was_accepted(session, refused_index):
+    """Ni le devis accepté ni celui écarté par l'acceptation ne se refusent :
+    la demande est close et la commande reste la référence."""
+    from sqlalchemy import select
+
+    qr_id, qids = _seed_qr_with_quotes(
+        session, statuses=[QuoteStatus.sent, QuoteStatus.sent]
+    )
+    alice = session.scalar(select(User).where(User.email == "alice@test.local"))
+    order = workflow.accept_quote(
+        session, request_id=qr_id, quote_id=qids[0], user=alice
+    )
+    session.flush()
+
+    with pytest.raises(workflow.QuoteNotAvailable):
+        workflow.refuse_quote(
+            session,
+            request_id=qr_id,
+            quote_id=qids[refused_index],
+            user=alice,
+            reason=None,
+        )
+    assert session.get(Quote, qids[0]).status == QuoteStatus.accepted
+    assert session.get(QuoteRequest, qr_id).status == QuoteRequestStatus.completed
+    assert order.status == OrderStatus.confirmed
 
 
 def test_accept_refused_quote_raises_not_available(session):

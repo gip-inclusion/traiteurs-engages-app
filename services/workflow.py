@@ -108,6 +108,37 @@ def _ensure_caterer_coords(caterer: Caterer) -> None:
     caterer.latitude, caterer.longitude = coords
 
 
+def _open_quote_for_update(
+    db, *, request_id: uuid.UUID, quote_id: uuid.UUID, user: User
+) -> tuple[QuoteRequest, Quote]:
+    """Demande de la structure de `user`, verrouillée, et son devis encore
+    ouvert. Seul un devis envoyé, sur une demande en attente de réponse,
+    s'accepte ou se refuse : un devis accepté porte une commande."""
+    qr = db.execute(
+        select(QuoteRequest)
+        .where(
+            QuoteRequest.id == request_id,
+            QuoteRequest.company_id == user.company_id,
+        )
+        .with_for_update()
+    ).scalar_one_or_none()
+    if not qr:
+        raise RequestNotFound
+    if qr.status != QuoteRequestStatus.sent_to_caterers:
+        raise QuoteNotAvailable
+
+    quote = db.execute(
+        select(Quote).where(
+            Quote.id == quote_id,
+            Quote.quote_request_id == request_id,
+            Quote.status == QuoteStatus.sent,
+        )
+    ).scalar_one_or_none()
+    if not quote:
+        raise QuoteNotAvailable
+    return qr, quote
+
+
 def refuse_quote(
     db,
     *,
@@ -116,23 +147,9 @@ def refuse_quote(
     user: User,
     reason: str | None,
 ) -> None:
-    qr = db.execute(
-        select(QuoteRequest).where(
-            QuoteRequest.id == request_id,
-            QuoteRequest.company_id == user.company_id,
-        )
-    ).scalar_one_or_none()
-    if not qr:
-        raise RequestNotFound
-
-    quote = db.execute(
-        select(Quote).where(
-            Quote.id == quote_id,
-            Quote.quote_request_id == request_id,
-        )
-    ).scalar_one_or_none()
-    if not quote:
-        raise QuoteNotFound
+    qr, quote = _open_quote_for_update(
+        db, request_id=request_id, quote_id=quote_id, user=user
+    )
 
     quote.status = QuoteStatus.refused
     quote.refusal_reason = reason or None
@@ -180,29 +197,9 @@ def accept_quote(
     quote_id: uuid.UUID,
     user: User,
 ) -> Order:
-    qr = db.execute(
-        select(QuoteRequest)
-        .where(
-            QuoteRequest.id == request_id,
-            QuoteRequest.company_id == user.company_id,
-        )
-        .with_for_update()
-    ).scalar_one_or_none()
-    if not qr:
-        raise RequestNotFound
-
-    if qr.status != QuoteRequestStatus.sent_to_caterers:
-        raise QuoteNotAvailable
-
-    accepted = db.execute(
-        select(Quote).where(
-            Quote.id == quote_id,
-            Quote.quote_request_id == request_id,
-            Quote.status == QuoteStatus.sent,
-        )
-    ).scalar_one_or_none()
-    if not accepted:
-        raise QuoteNotAvailable
+    qr, accepted = _open_quote_for_update(
+        db, request_id=request_id, quote_id=quote_id, user=user
+    )
 
     if accepted.valid_until and accepted.valid_until < datetime.date.today():
         raise QuoteExpired

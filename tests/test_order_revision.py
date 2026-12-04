@@ -257,6 +257,28 @@ def test_refuse_keeps_the_original_order(session):
     assert nxt.reference != revision.reference
 
 
+def test_sent_revision_cannot_be_refused_as_a_request_quote(session):
+    """La modification se refuse sur la commande, pas comme un devis de la
+    demande, close depuis l'acceptation."""
+    order_id = _seed_order(session)
+    revision = _start_and_send(session, order_id)
+
+    with pytest.raises(workflow.QuoteNotAvailable):
+        workflow.refuse_quote(
+            session,
+            request_id=revision.quote_request_id,
+            quote_id=revision.id,
+            user=_alice(session),
+            reason=None,
+        )
+    assert revision.status == QuoteStatus.sent
+
+    workflow.refuse_order_revision(
+        session, order_id=order_id, user=_alice(session), reason=None
+    )
+    assert revision.status == QuoteStatus.refused
+
+
 def test_accept_after_delivery_date_is_refused(session):
     order_id = _seed_order(session)
     original_quote_id = session.get(Order, order_id).quote_id
