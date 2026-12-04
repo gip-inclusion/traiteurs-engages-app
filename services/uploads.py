@@ -9,7 +9,9 @@ from PIL import Image
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png", "gif", "webp", "pdf"}
+IMAGE_EXTENSIONS = frozenset({"jpg", "jpeg", "png", "gif", "webp"})
+ALLOWED_EXTENSIONS = IMAGE_EXTENSIONS | {"pdf"}
+LOCAL_URL_PREFIX = "/static/uploads/"
 UPLOAD_DIR = os.path.join(
     os.path.dirname(os.path.dirname(__file__)), "static", "uploads"
 )
@@ -158,14 +160,14 @@ def _reencode_pdf(stream):
         return None
 
 
-def _validate(file):
+def _validate(file, allowed=ALLOWED_EXTENSIONS):
     if not file or not file.filename:
         return None
 
     declared_ext = (
         file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
     )
-    if declared_ext not in ALLOWED_EXTENSIONS:
+    if declared_ext not in allowed:
         logger.warning("upload rejected: extension '%s' not allowed", declared_ext)
         return None
 
@@ -222,7 +224,19 @@ def _save_local(file, subfolder: str, safe_name: str) -> str:
     target_dir = os.path.join(UPLOAD_DIR, subfolder)
     os.makedirs(target_dir, exist_ok=True)
     file.save(os.path.join(target_dir, safe_name))
-    return f"/static/uploads/{subfolder}/{safe_name}"
+    return f"{LOCAL_URL_PREFIX}{subfolder}/{safe_name}"
+
+
+def local_path_from_url(url: str) -> str | None:
+    """Absolute path of a local upload, or None if the URL is not one or
+    escapes UPLOAD_DIR."""
+    if not url or not url.startswith(LOCAL_URL_PREFIX):
+        return None
+    root = os.path.abspath(UPLOAD_DIR)
+    path = os.path.normpath(os.path.join(root, url[len(LOCAL_URL_PREFIX) :]))
+    if not path.startswith(root + os.sep):
+        return None
+    return path
 
 
 def _s3_key_from_url(url: str) -> str | None:
@@ -248,7 +262,21 @@ def _save_s3(file, subfolder: str, safe_name: str, declared_ext: str) -> str:
     return f"/{key}"
 
 
+def _delete_local(path: str) -> bool:
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        logger.exception("local delete failed for %s", path)
+        return False
+    return True
+
+
 def delete_upload(url: str) -> bool:
+    if url and url.startswith(LOCAL_URL_PREFIX):
+        path = local_path_from_url(url)
+        return path is not None and _delete_local(path)
     key = _s3_key_from_url(url)
     if key is None:
         return True
@@ -272,13 +300,16 @@ class UploadStorageError(Exception):
     """The file was valid but the storage backend could not keep it."""
 
 
-def store_upload(file, subfolder: str = "general") -> str:
+def store_upload(
+    file, subfolder: str = "general", *, allowed=ALLOWED_EXTENSIONS
+) -> str:
     """Validate, clean and store an upload, raising on failure.
 
     Unlike save_upload, the caller can tell a refused file (the user should
     pick another one) from a storage outage (retrying later may work).
+    `allowed` narrows the accepted formats, e.g. IMAGE_EXTENSIONS.
     """
-    result = _validate(file)
+    result = _validate(file, allowed)
     if result is None:
         raise UploadRejected()
     declared_ext, safe_name = result
@@ -305,9 +336,11 @@ def store_upload(file, subfolder: str = "general") -> str:
     return _save_local(file, subfolder, safe_name)
 
 
-def save_upload(file, subfolder: str = "general") -> str | None:
+def save_upload(
+    file, subfolder: str = "general", *, allowed=ALLOWED_EXTENSIONS
+) -> str | None:
     """Same as store_upload, but returns None on any failure."""
     try:
-        return store_upload(file, subfolder)
+        return store_upload(file, subfolder, allowed=allowed)
     except (UploadRejected, UploadStorageError):
         return None
