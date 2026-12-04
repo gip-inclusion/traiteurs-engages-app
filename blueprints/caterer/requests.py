@@ -46,6 +46,12 @@ logger = logging.getLogger(__name__)
 
 _MAX_PDF_LINES = 500
 
+_ALREADY_SENT_MESSAGE = (
+    "Vous avez deja envoye un devis pour cette demande. Votre nouveau devis "
+    "reste enregistre en brouillon : pour modifier l'offre envoyee, "
+    "utilisez « Modifier mon devis »."
+)
+
 
 def _order_revision_sent(db, quote, caterer):
     """Envoi réussi d'une modification de commande (cf. workflow)."""
@@ -362,6 +368,8 @@ def register(bp):
                     "Devis enregistre en brouillon. La demande n'accepte "
                     "plus de devis : un autre traiteur a deja ete retenu.",
                 )
+            except workflow.QuoteAlreadySent:
+                return _kept_as_draft(db, qr_id, _ALREADY_SENT_MESSAGE)
             from services import email_triggers
 
             email_triggers.quote_received(db, quote=quote, caterer=caterer)
@@ -472,6 +480,8 @@ def register(bp):
                     "Devis mis a jour en brouillon. La demande n'accepte "
                     "plus de devis : un autre traiteur a deja ete retenu.",
                 )
+            except workflow.QuoteAlreadySent:
+                return _kept_as_draft(db, qr_id, _ALREADY_SENT_MESSAGE)
             except workflow.QuoteNotAvailable:
                 return _kept_as_draft(
                     db,
@@ -594,6 +604,8 @@ def register(bp):
                 "La demande n'accepte plus de devis : un autre traiteur a "
                 "deja ete retenu. Votre devis reste enregistre en brouillon.",
             )
+        except workflow.QuoteAlreadySent:
+            return _kept_as_draft(db, qr_id, _ALREADY_SENT_MESSAGE)
         except workflow.OrderRevisionNotAllowed:
             return _order_revision_refused(db, q_id)
         db.commit()

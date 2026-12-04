@@ -57,6 +57,10 @@ class QuoteRequestNotOpen(WorkflowError):
     pass
 
 
+class QuoteAlreadySent(WorkflowError):
+    pass
+
+
 class OrderNotFound(WorkflowError):
     pass
 
@@ -618,6 +622,12 @@ def submit_quote(
 
     if qrc.status == QRCStatus.closed:
         raise QuoteRequestClosed
+
+    # Un traiteur qui a déjà répondu ne remplace son devis que par une
+    # révision : un second envoi occuperait une autre des trois places et
+    # pourrait fermer la demande aux autres traiteurs.
+    if qrc.status == QRCStatus.transmitted_to_client:
+        raise QuoteAlreadySent
 
     transmitted = db.scalar(
         select(func.count(QuoteRequestCaterer.id))
