@@ -76,6 +76,7 @@ def send_invoice_for_order(order_id: str) -> None:
     from database import get_session
     from models import Order, OrderStatus
     from services.stripe_service import (
+        InvoiceAmountMismatch,
         InvoiceRecipientUnavailable,
         create_invoice_for_order,
     )
@@ -98,6 +99,14 @@ def send_invoice_for_order(order_id: str) -> None:
             create_invoice_for_order(db, order)
         except InvoiceRecipientUnavailable:
             # Déjà journalisé par stripe_service.
+            return
+        except InvoiceAmountMismatch:
+            # Réessayer ne changerait rien : l'écart demande une intervention.
+            logger.error(
+                "send_invoice_for_order: lines differ from the accepted total "
+                "for order %s, invoice not sent",
+                oid,
+            )
             return
         except stripe.StripeError:
             logger.exception(

@@ -325,7 +325,9 @@ def register(bp):
                 meal_type_labels=MEAL_TYPE_LABELS,
             ), 400
         totals = calculate_quote_totals(
-            line_dicts, qr.guest_count, commission_rate=caterer.commission_rate
+            [ln.as_dict() for ln in lines],
+            qr.guest_count,
+            commission_rate=caterer.commission_rate,
         )
         reference = generate_quote_reference(db, caterer)
         quote = Quote(
@@ -443,7 +445,9 @@ def register(bp):
                 meal_type_labels=MEAL_TYPE_LABELS,
             ), 400
         totals = calculate_quote_totals(
-            line_dicts, qr.guest_count, commission_rate=caterer.commission_rate
+            [ln.as_dict() for ln in new_lines],
+            qr.guest_count,
+            commission_rate=caterer.commission_rate,
         )
         quote.lines = new_lines
         quote.total_amount_ht = totals["total_ht"]

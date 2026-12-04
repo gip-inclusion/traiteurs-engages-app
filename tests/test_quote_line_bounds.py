@@ -109,3 +109,66 @@ def test_overlong_description_is_rejected():
                 }
             ]
         )
+
+
+def _line(**overrides):
+    line = {
+        "section": "principal",
+        "description": "x",
+        "quantity": 1,
+        "unit_price_ht": 10,
+        "tva_rate": 10,
+    }
+    line.update(overrides)
+    return line
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"quantity": 10000, "unit_price_ht": 0.005},
+        {"quantity": 0.0005, "unit_price_ht": 100000},
+    ],
+    ids=["price-3-decimals", "quantity-4-decimals"],
+)
+def test_values_finer_than_stored_precision_are_rejected(overrides):
+    """L'arrondi à l'enregistrement faisait grossir
+    les lignes facturées au-delà du total accepté."""
+    from services.quotes import lines_from_dicts
+
+    with pytest.raises(ValueError):
+        lines_from_dicts([_line(**overrides)])
+
+
+def test_values_at_stored_precision_are_kept_exactly():
+    from services.quotes import lines_from_dicts
+
+    (line,) = lines_from_dicts([_line(quantity=12.125, unit_price_ht=3.35)])
+    assert line.quantity == Decimal("12.125")
+    assert line.unit_price_ht == Decimal("3.35")
+
+
+def test_unknown_section_is_rejected():
+    """Une ligne en section « zz » était comptée dans
+    les totaux sans figurer dans les tableaux présentés au client."""
+    from services.quotes import lines_from_dicts
+
+    with pytest.raises(ValueError):
+        lines_from_dicts([_line(section="zz")])
+
+
+@pytest.mark.parametrize("section", ["principal", "boissons", "extras"])
+def test_displayed_sections_are_accepted(section):
+    from services.quotes import lines_from_dicts
+
+    (line,) = lines_from_dicts([_line(section=section)])
+    assert line.section == section
+
+
+def test_missing_section_defaults_to_principal():
+    from services.quotes import lines_from_dicts
+
+    line_dict = _line()
+    del line_dict["section"]
+    (line,) = lines_from_dicts([line_dict])
+    assert line.section == "principal"
