@@ -204,15 +204,16 @@ def create_app():
     @app.before_request
     def load_current_user():
         g.current_user = None
-        if request.endpoint and (
-            request.endpoint in ("static", "health", "legal.security_txt")
-            or (
-                request.blueprint == "auth"
-                and request.endpoint != "auth.change_password"
-            )
-        ):
+        if request.endpoint in ("static", "health", "legal.security_txt"):
             return
         user_id = session.get("user_id")
+        if request.blueprint == "auth" and request.endpoint != "auth.change_password":
+            # Les pages d'authentification ne chargent pas l'utilisateur, mais
+            # un cookie révoqué y est vidé plutôt que réémis, ce qui relancerait
+            # sa durée de vie.
+            if user_id and not session_is_live(user_id):
+                session.clear()
+            return
         if user_id:
             db = get_db()
             user = db.execute(

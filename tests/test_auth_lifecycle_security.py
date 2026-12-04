@@ -325,3 +325,14 @@ def test_logout_with_a_revoked_cookie_keeps_the_live_session(app):
     assert client.get("/admin/dashboard").status_code == 200
     assert _unused_reset_tokens(user_id) == 1
 
+
+def test_login_page_clears_a_revoked_cookie_instead_of_reissuing_it(app):
+    _, _, old_cookie = _login_then_change_password(app, "login-revoked@test.local")
+
+    other = app.test_client()
+    other.set_cookie("session", old_cookie)
+    assert other.get("/login").status_code == 200
+    reissued = other.get_cookie("session")
+    if reissued is not None and reissued.value:
+        data = app.session_interface.get_signing_serializer(app).loads(reissued.value)
+        assert "user_id" not in data
