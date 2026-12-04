@@ -1002,6 +1002,7 @@ def mark_delivered(
         .join(Quote, Order.quote_id == Quote.id)
         .where(Order.id == order_id)
         .where(Quote.caterer_id == caterer.id)
+        .where(Quote.status == QuoteStatus.accepted)
         .where(Order.status == OrderStatus.confirmed)
         .with_for_update()
     )
