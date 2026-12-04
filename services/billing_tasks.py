@@ -75,7 +75,10 @@ logging.getLogger("dramatiq.worker.WorkerThread").addFilter(HideActorArguments()
 def send_invoice_for_order(order_id: str) -> None:
     from database import get_session
     from models import Order, OrderStatus
-    from services.stripe_service import create_invoice_for_order
+    from services.stripe_service import (
+        InvoiceRecipientUnavailable,
+        create_invoice_for_order,
+    )
 
     oid = uuid.UUID(order_id)
     with get_session() as db:
@@ -93,6 +96,9 @@ def send_invoice_for_order(order_id: str) -> None:
 
         try:
             create_invoice_for_order(db, order)
+        except InvoiceRecipientUnavailable:
+            # Déjà journalisé par stripe_service.
+            return
         except stripe.StripeError:
             logger.exception(
                 "send_invoice_for_order: Stripe call failed for order %s",

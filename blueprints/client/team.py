@@ -3,7 +3,7 @@ import hashlib
 import secrets
 
 from flask import flash, g, redirect, render_template, url_for
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from blueprints.client._helpers import own_service_id
 from blueprints.middleware import login_required, role_required
@@ -15,11 +15,38 @@ from blueprints.scoping import (
 from database import get_db
 from extensions import limiter
 from forms.client import EmployeeForm, ServiceForm
-from models import Company, CompanyEmployee, CompanyService, MembershipStatus, User
+from models import (
+    Company,
+    CompanyEmployee,
+    CompanyService,
+    MembershipStatus,
+    Order,
+    OrderStatus,
+    Quote,
+    QuoteRequest,
+    QuoteRequestStatus,
+    User,
+    UserRole,
+)
+from services.audit import log_admin_action
 from services.notifications import notify
 from services.password_reset import revoke_all_sessions
 
 INVITE_TOKEN_TTL_DAYS = 7
+
+_OPEN_REQUEST_STATUSES = (
+    QuoteRequestStatus.draft,
+    QuoteRequestStatus.pending_review,
+    QuoteRequestStatus.approved,
+    QuoteRequestStatus.sent_to_caterers,
+)
+
+# Commandes dont la facture n'est pas encore partie.
+_UNBILLED_ORDER_STATUSES = (
+    OrderStatus.confirmed,
+    OrderStatus.delivered,
+    OrderStatus.invoicing,
+)
 
 
 def _hash_invite_token(raw: str) -> str:
@@ -207,6 +234,51 @@ def register(bp):
                 target.membership_status = MembershipStatus.rejected
                 target.company_id = None
                 revoke_all_sessions(db, target)
+                # Les demandes encore ouvertes et les commandes pas encore
+                # facturées du membre passent à l'administrateur qui le
+                # retire : il en reçoit désormais les devis, les
+                # notifications et la facture.
+                handed_request_ids = db.scalars(
+                    update(QuoteRequest)
+                    .where(
+                        QuoteRequest.company_id == user.company_id,
+                        QuoteRequest.user_id == target.id,
+                        QuoteRequest.status.in_(_OPEN_REQUEST_STATUSES),
+                    )
+                    .values(user_id=user.id)
+                    .returning(QuoteRequest.id)
+                ).all()
+                company_quote_ids = (
+                    select(Quote.id)
+                    .join(QuoteRequest, Quote.quote_request_id == QuoteRequest.id)
+                    .where(QuoteRequest.company_id == user.company_id)
+                )
+                handed_order_ids = db.scalars(
+                    update(Order)
+                    .where(
+                        Order.client_admin_id == target.id,
+                        Order.status.in_(_UNBILLED_ORDER_STATUSES),
+                        Order.quote_id.in_(company_quote_ids),
+                    )
+                    .values(client_admin_id=user.id)
+                    .returning(Order.id)
+                    .execution_options(synchronize_session="fetch")
+                ).all()
+                log_admin_action(
+                    db,
+                    user,
+                    "company.member_remove",
+                    target_type="user",
+                    target_id=target.id,
+                    extra={
+                        "company_id": str(user.company_id),
+                        "was_admin": target.role == UserRole.client_admin,
+                        "handed_quote_request_ids": [
+                            str(i) for i in handed_request_ids
+                        ],
+                        "handed_order_ids": [str(i) for i in handed_order_ids],
+                    },
+                )
         db.delete(employee)
         db.commit()
         flash("Employe supprime.", "success")

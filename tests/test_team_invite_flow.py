@@ -755,3 +755,194 @@ def test_client_user_cannot_load_other_users_request_detail(client, login):
     assert resp.status_code == 404, (
         f"client_user must 404 on a colleague's QR; got {resp.status_code}"
     )
+
+
+def test_removing_a_member_hands_open_requests_to_the_admin(client, login):
+    """Les demandes ouvertes d'un membre retiré
+    passent à l'administrateur qui le retire."""
+    from database import session_factory
+    from models import QuoteRequest, QuoteRequestStatus
+
+    leaver_id = _create_throwaway_acme_user(email_prefix="v13-leaver")
+    open_id = _seed_quote_request(leaver_id)
+    s = session_factory()
+    try:
+        done = QuoteRequest(
+            company_id=_acme_id(),
+            user_id=leaver_id,
+            guest_count=5,
+            status=QuoteRequestStatus.completed,
+            event_address="1 rue Test",
+            event_city="Paris",
+            event_zip_code="75001",
+            event_date=_dt.date.today() + _dt.timedelta(days=30),
+        )
+        s.add(done)
+        s.commit()
+        done_id = done.id
+    finally:
+        s.close()
+    row_id = _ensure_employee("v13-leaver-card@test.local", user_id=leaver_id)
+    try:
+        login("alice@test.local")
+        client.post(f"/client/team/employees/{row_id}/delete")
+        s = session_factory()
+        try:
+            assert s.get(QuoteRequest, open_id).user_id == _alice_id()
+            assert s.get(QuoteRequest, done_id).user_id == leaver_id
+            s.execute(
+                QuoteRequest.__table__.delete().where(
+                    QuoteRequest.id.in_([open_id, done_id])
+                )
+            )
+            s.commit()
+        finally:
+            s.close()
+    finally:
+        _cleanup_user(leaver_id)
+
+
+def test_removing_a_member_hands_unbilled_orders_to_the_admin(client, login):
+    """Les commandes non facturées d'un membre retiré passent à
+    l'administrateur qui le retire ; les commandes déjà facturées restent à
+    son nom."""
+    import uuid as _uuid
+    from decimal import Decimal
+
+    from database import session_factory
+    from models import (
+        Caterer,
+        CatererStructureType,
+        Order,
+        OrderStatus,
+        Quote,
+        QuoteRequest,
+        QuoteRequestStatus,
+        QuoteStatus,
+    )
+
+    leaver_id = _create_throwaway_acme_user(email_prefix="v13-order-leaver")
+    s = session_factory()
+    try:
+        caterer = Caterer(
+            name=f"Caterer Handover {_uuid.uuid4().hex[:6]}",
+            siret=f"77{_uuid.uuid4().hex[:12]}",
+            structure_type=CatererStructureType.ESAT,
+            invoice_prefix=f"H{_uuid.uuid4().hex[:5]}",
+            is_validated=True,
+        )
+        s.add(caterer)
+        s.flush()
+        caterer_id = caterer.id
+        order_ids = {}
+        for status in (OrderStatus.delivered, OrderStatus.invoiced):
+            qr = QuoteRequest(
+                company_id=_acme_id(),
+                user_id=leaver_id,
+                guest_count=10,
+                status=QuoteRequestStatus.completed,
+                event_address="1 rue Test",
+                event_city="Paris",
+                event_zip_code="75001",
+                event_date=_dt.date.today() + _dt.timedelta(days=30),
+            )
+            s.add(qr)
+            s.flush()
+            quote = Quote(
+                quote_request_id=qr.id,
+                caterer_id=caterer_id,
+                reference=f"DEVIS-HND-{_uuid.uuid4().hex[:8]}",
+                total_amount_ht=Decimal("100"),
+                status=QuoteStatus.accepted,
+            )
+            s.add(quote)
+            s.flush()
+            order = Order(
+                quote_id=quote.id,
+                client_admin_id=leaver_id,
+                status=status,
+                delivery_date=_dt.date.today(),
+                delivery_address="1 rue Test, 75001 Paris",
+            )
+            s.add(order)
+            s.flush()
+            order_ids[status] = order.id
+        s.commit()
+    finally:
+        s.close()
+    row_id = _ensure_employee("v13-order-leaver-card@test.local", user_id=leaver_id)
+    try:
+        login("alice@test.local")
+        client.post(f"/client/team/employees/{row_id}/delete")
+        s = session_factory()
+        try:
+            unbilled = s.get(Order, order_ids[OrderStatus.delivered])
+            billed = s.get(Order, order_ids[OrderStatus.invoiced])
+            assert unbilled.client_admin_id == _alice_id()
+            assert billed.client_admin_id == leaver_id
+        finally:
+            s.close()
+    finally:
+        s = session_factory()
+        try:
+            quote_ids = select(Order.quote_id).where(
+                Order.id.in_(list(order_ids.values()))
+            )
+            qr_ids = select(Quote.quote_request_id).where(Quote.id.in_(quote_ids))
+            qr_id_list = list(s.scalars(qr_ids))
+            quote_id_list = list(s.scalars(quote_ids))
+            s.execute(
+                Order.__table__.delete().where(Order.id.in_(list(order_ids.values())))
+            )
+            s.execute(Quote.__table__.delete().where(Quote.id.in_(quote_id_list)))
+            s.execute(
+                QuoteRequest.__table__.delete().where(QuoteRequest.id.in_(qr_id_list))
+            )
+            s.execute(Caterer.__table__.delete().where(Caterer.id == caterer_id))
+            s.commit()
+        finally:
+            s.close()
+        _cleanup_user(leaver_id)
+
+
+@pytest.mark.parametrize("was_admin", [False, True])
+def test_removing_a_member_is_audited(client, login, was_admin):
+    """Le retrait d'un membre est journalisé, avec son rôle et ce qui a été
+    transféré à l'administrateur qui le retire."""
+    from database import session_factory
+    from models import AuditLog, QuoteRequest, User, UserRole
+
+    leaver_id = _create_throwaway_acme_user(email_prefix="v13-audit-leaver")
+    if was_admin:
+        s = session_factory()
+        try:
+            s.get(User, leaver_id).role = UserRole.client_admin
+            s.commit()
+        finally:
+            s.close()
+    open_id = _seed_quote_request(leaver_id)
+    row_id = _ensure_employee("v13-audit-leaver-card@test.local", user_id=leaver_id)
+    try:
+        login("alice@test.local")
+        client.post(f"/client/team/employees/{row_id}/delete")
+        s = session_factory()
+        try:
+            entry = s.scalar(
+                select(AuditLog).where(
+                    AuditLog.action == "company.member_remove",
+                    AuditLog.target_id == leaver_id,
+                )
+            )
+            assert entry is not None
+            assert entry.actor_id == _alice_id()
+            assert entry.extra["was_admin"] is was_admin
+            assert entry.extra["company_id"] == str(_acme_id())
+            assert entry.extra["handed_quote_request_ids"] == [str(open_id)]
+            assert entry.extra["handed_order_ids"] == []
+            s.delete(entry)
+            s.execute(QuoteRequest.__table__.delete().where(QuoteRequest.id == open_id))
+            s.commit()
+        finally:
+            s.close()
+    finally:
+        _cleanup_user(leaver_id)

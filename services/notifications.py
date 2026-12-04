@@ -3,7 +3,14 @@ import logging
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from models import Caterer, MembershipStatus, Notification, User, UserRole
+from models import (
+    BLOCKED_MEMBERSHIP_STATUSES,
+    Caterer,
+    MembershipStatus,
+    Notification,
+    User,
+    UserRole,
+)
 
 _notif_logger = logging.getLogger("app.notifications")
 
@@ -68,17 +75,45 @@ def notify_users(session: Session, user_ids, **kwargs):
     return out
 
 
+def is_active_company_member(user, company_id) -> bool:
+    """Compte actif et toujours rattaché à la structure. Un statut vide est
+    celui des comptes antérieurs au rattachement par approbation."""
+    if user is None or company_id is None:
+        return False
+    return (
+        user.is_active
+        and user.company_id == company_id
+        and user.membership_status not in BLOCKED_MEMBERSHIP_STATUSES
+    )
+
+
+def _company_admin_filter(company_id):
+    return (
+        User.company_id == company_id,
+        User.role == UserRole.client_admin,
+        User.membership_status == MembershipStatus.active,
+        User.is_active.is_(True),
+    )
+
+
 def company_admin_user_ids(session: Session, company_id):
     if company_id is None:
         return []
     return list(
+        session.scalars(select(User.id).where(*_company_admin_filter(company_id)))
+    )
+
+
+def company_admin_users(session: Session, company_id) -> list[User]:
+    """Administrateurs actifs de la structure, du plus ancien au plus
+    récent."""
+    if company_id is None:
+        return []
+    return list(
         session.scalars(
-            select(User.id).where(
-                User.company_id == company_id,
-                User.role == UserRole.client_admin,
-                User.membership_status == MembershipStatus.active,
-                User.is_active.is_(True),
-            )
+            select(User)
+            .where(*_company_admin_filter(company_id))
+            .order_by(User.created_at, User.id)
         )
     )
 

@@ -26,6 +26,7 @@ from logging_config import (
     install_sql_tracing,
 )
 from models import (
+    BLOCKED_MEMBERSHIP_STATUSES,
     DRINK_LABELS,
     MembershipStatus,
     OrderStatus,
@@ -36,8 +37,6 @@ from models import (
     User,
     UserRole,
 )
-
-_BLOCKED_MEMBERSHIP_STATUSES = {MembershipStatus.pending, MembershipStatus.rejected}
 
 configure_logging()
 install_sql_tracing(engine)
@@ -219,7 +218,7 @@ def create_app():
             user = db.execute(
                 select(User).where(User.id == user_id)
             ).scalar_one_or_none()
-            if user and user.membership_status in _BLOCKED_MEMBERSHIP_STATUSES:
+            if user and user.membership_status in BLOCKED_MEMBERSHIP_STATUSES:
                 user = None
             if user and not user.is_active:
                 session.clear()
