@@ -1,12 +1,16 @@
 import io
+import re
 
+import pikepdf
 import pytest
 from PIL import Image
 
 from services.uploads import (
     MAX_FILE_SIZE,
     _detect_real_type,
+    _reencode_pdf,
     _validate,
+    display_name,
     save_upload,
 )
 
@@ -59,7 +63,7 @@ def test_validate_accepts_valid_png():
     assert result is not None
     declared_ext, safe_name = result
     assert declared_ext == "png"
-    assert safe_name.endswith("_photo.png")
+    assert re.fullmatch(r"[0-9a-f]{32}\.png", safe_name)
 
 
 def test_validate_accepts_jpg_jpeg_alias():
@@ -115,8 +119,7 @@ def test_save_upload_local_success(upload_dir):
     f = FakeFile("logo.png", _real_image("PNG"))
     url = save_upload(f, subfolder="test")
     assert url is not None
-    assert url.startswith("/static/uploads/test/")
-    assert url.endswith("_logo.png")
+    assert re.fullmatch(r"/static/uploads/test/[0-9a-f]{32}\.png", url)
     saved = list((upload_dir / "test").iterdir())
     assert len(saved) == 1
 
@@ -138,3 +141,49 @@ def test_save_upload_rejects_polyglot_with_bad_body(upload_dir):
     f = FakeFile("evil.jpg", JPEG_HEADER + b"\x00" * 100)
     assert save_upload(f, subfolder="test") is None
     assert not (upload_dir / "test").exists()
+
+
+def test_validate_names_the_file_after_its_real_type():
+    """Le nom stocké ne dépend pas du nom envoyé, même long et à double
+    extension : il porte l'extension détectée."""
+    f = FakeFile("l" * 100 + ".html.pdf", PDF_HEADER + b"\x00" * 100)
+    result = _validate(f)
+    assert result is not None
+    ext, safe_name = result
+    assert ext == "pdf"
+    assert re.fullmatch(r"[0-9a-f]{32}\.pdf", safe_name)
+
+
+@pytest.mark.parametrize(
+    "filename,stored_url,expected",
+    [
+        ("devis.pdf", "/uploads/messages/0a1b.pdf", "devis.pdf"),
+        ("l" * 300 + ".html.pdf", "/uploads/messages/0a1b.pdf", "l" * 251 + ".pdf"),
+        (None, "/uploads/messages/0a1b.png", "piece-jointe.png"),
+        # Ancien format de nom stocké, tronqué : extension non autorisée.
+        (
+            "l" * 60 + ".html",
+            "/uploads/messages/0a1b_" + "l" * 60 + ".html",
+            "l" * 60 + ".bin",
+        ),
+        ("doc.png", "/static/uploads/messages/0a1b_doc.PNG", "doc.png"),
+    ],
+    ids=["court", "long", "sans-nom", "ancien-format-tronque", "ancien-format"],
+)
+def test_display_name_uses_the_stored_extension(filename, stored_url, expected):
+    assert display_name(filename, stored_url) == expected
+
+
+def test_reencode_pdf_strips_document_info_and_xmp_metadata():
+    marker = "titre-libre"
+    pdf = pikepdf.new()
+    pdf.add_blank_page()
+    pdf.docinfo["/Title"] = marker
+    with pdf.open_metadata() as meta:
+        meta["dc:title"] = marker
+    raw = io.BytesIO()
+    pdf.save(raw)
+    raw.seek(0)
+
+    cleaned = _reencode_pdf(raw).getvalue()
+    assert b"titre-libre" not in cleaned

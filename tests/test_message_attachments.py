@@ -11,8 +11,10 @@ CSRF est désactivé en test (cf. conftest).
 """
 
 import io
+import re
 import uuid
 
+import pytest
 from PIL import Image
 from sqlalchemy import select
 
@@ -264,3 +266,83 @@ def test_save_upload_still_returns_none_on_storage_failure(app, monkeypatch):
             stream=_png_upload(), filename="doc.png", content_type="image/png"
         )
         assert save_upload(upload, subfolder="messages") is None
+
+
+def test_long_attachment_name_keeps_its_real_extension(client, login):
+    """Un nom long à double extension, tronqué, garde l'extension réelle."""
+    login("admin@test.local")
+    alice_id = _user_id("alice@test.local")
+    r = client.post(
+        "/api/messages",
+        data={
+            "recipient_id": str(alice_id),
+            "body": "doc",
+            "file": (_png_upload(), "y" * 300 + ".html.png"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert r.status_code == 201, r.data
+    thread_id = uuid.UUID(r.get_json()["thread_id"])
+    try:
+        msg = _latest_message_with_attachment(thread_id)
+        assert msg.attachment_url.endswith(".png")
+        assert msg.attachment_name == "y" * 251 + ".png"
+        dl = client.get(f"/api/messages/{msg.id}/attachment")
+        assert dl.status_code == 200
+        assert msg.attachment_name in dl.headers["Content-Disposition"]
+    finally:
+        _cleanup_thread(thread_id)
+
+
+def _serve_from_fake_s3(monkeypatch, msg_id):
+    """Fait pointer la PJ vers le stockage S3, simulé."""
+    from database import session_factory
+    from models import Message
+    from services import uploads
+
+    s = session_factory()
+    try:
+        msg = s.get(Message, msg_id)
+        msg.attachment_url = "/uploads/messages/" + msg.attachment_url.split("/")[-1]
+        s.commit()
+    finally:
+        s.close()
+
+    class _FakeS3:
+        def get_object(self, **kwargs):
+            return {"Body": io.BytesIO(b"png"), "ContentType": "image/png"}
+
+    monkeypatch.setattr(uploads, "_s3_enabled", lambda: True)
+    monkeypatch.setattr(uploads, "_get_s3", lambda: _FakeS3())
+
+
+@pytest.mark.parametrize("storage", ["local", "s3"])
+def test_download_name_header_is_latin1_without_control_chars(
+    client, login, monkeypatch, storage
+):
+    """gunicorn n'émet que des en-têtes latin-1 sans caractère de contrôle."""
+    login("admin@test.local")
+    alice_id = _user_id("alice@test.local")
+    r = client.post(
+        "/api/messages",
+        data={
+            "recipient_id": str(alice_id),
+            "body": "doc",
+            "file": (_png_upload(), "devis\x0b d’été.png"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert r.status_code == 201, r.data
+    thread_id = uuid.UUID(r.get_json()["thread_id"])
+    try:
+        msg = _latest_message_with_attachment(thread_id)
+        if storage == "s3":
+            _serve_from_fake_s3(monkeypatch, msg.id)
+        dl = client.get(f"/api/messages/{msg.id}/attachment")
+        assert dl.status_code == 200
+        header = dl.headers["Content-Disposition"]
+        header.encode("latin-1")
+        assert not re.search(r"[\x00-\x1f\x7f]", header)
+        assert "filename*=UTF-8''devis%20d%E2%80%99%C3%A9t%C3%A9.png" in header
+    finally:
+        _cleanup_thread(thread_id)

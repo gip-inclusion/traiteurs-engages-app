@@ -1,6 +1,9 @@
 import logging
 import os
+import re
+import unicodedata
 import uuid
+from urllib.parse import quote
 
 from botocore.exceptions import BotoCoreError, ClientError
 from flask import (
@@ -17,6 +20,7 @@ from flask import (
 from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
+from werkzeug.http import dump_options_header
 
 import config
 from extensions import csrf, limiter
@@ -410,7 +414,9 @@ def send_message():
                     "erreur technique. Reessayez dans quelques instants."
                 }
             ), 503
-        attachment_name = (upload.filename or "piece-jointe")[:255]
+        from services.uploads import display_name
+
+        attachment_name = display_name(upload.filename, attachment_url)
 
     msg = Message(
         thread_id=thread_id,
@@ -474,6 +480,18 @@ def send_message():
     return jsonify({"status": "ok", "thread_id": str(thread_id)}), 201
 
 
+def _attachment_disposition(name: str) -> str:
+    """Content-Disposition encodé comme par send_file : nom ASCII de repli et
+    `filename*` en UTF-8, gunicorn n'émettant que des en-têtes latin-1."""
+    if name.isascii():
+        return dump_options_header("attachment", {"filename": name})
+    simple = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    quoted = quote(name, safe="!#$&+-.^_`|~")
+    return dump_options_header(
+        "attachment", {"filename": simple, "filename*": f"UTF-8''{quoted}"}
+    )
+
+
 @api_bp.route("/messages/<uuid:message_id>/attachment")
 @login_required
 @validated_caterer_required
@@ -493,8 +511,12 @@ def message_attachment(message_id):
         abort(403)
 
     # Sanitize le nom pour le header (le filename vient de l'utilisateur).
-    download_name = (msg.attachment_name or "piece-jointe").replace('"', "")
-    download_name = download_name.replace("\r", "").replace("\n", "")
+    # L'extension est recalculée depuis le fichier stocké, ce qui couvre
+    # aussi les pièces jointes enregistrées avec l'ancien format de nom.
+    from services.uploads import display_name
+
+    download_name = display_name(msg.attachment_name, msg.attachment_url)
+    download_name = re.sub(r'["\x00-\x1f\x7f]', "", download_name)
 
     from services.uploads import (
         UPLOAD_DIR,
@@ -528,7 +550,7 @@ def message_attachment(message_id):
             stream_with_context(_generate()),
             headers={
                 "Content-Type": obj.get("ContentType") or "application/octet-stream",
-                "Content-Disposition": f'attachment; filename="{download_name}"',
+                "Content-Disposition": _attachment_disposition(download_name),
             },
             direct_passthrough=True,
         )
