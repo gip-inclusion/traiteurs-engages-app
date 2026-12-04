@@ -580,6 +580,9 @@ def register(bp):
             )
         except (workflow.RequestNotFound, workflow.QuoteNotFound):
             abort(404)
+        except workflow.QuoteNotAvailable:
+            flash("Ce devis n'est plus disponible.", "error")
+            return redirect(url_for("client.request_detail", request_id=request_id))
         db.commit()
 
         flash("Devis refuse.", "info")

@@ -1,7 +1,9 @@
 import datetime as _dt
 
 
-def _seed_request_with_quote(status_literal: str, valid_until=None):
+def _seed_request_with_quote(
+    status_literal: str, valid_until=None, owner_email="alice@test.local"
+):
     from decimal import Decimal
     from sqlalchemy import select
 
@@ -22,7 +24,7 @@ def _seed_request_with_quote(status_literal: str, valid_until=None):
     try:
         acme = s.scalar(select(Company).where(Company.siret == "12345678901234"))
         caterer = s.scalar(select(Caterer).where(Caterer.siret == "98765432109876"))
-        alice = s.scalar(select(User).where(User.email == "alice@test.local"))
+        alice = s.scalar(select(User).where(User.email == owner_email))
 
         qr = QuoteRequest(
             company_id=acme.id,
@@ -48,6 +50,18 @@ def _seed_request_with_quote(status_literal: str, valid_until=None):
         s.add(quote)
         s.commit()
         return qr.id, quote.id
+    finally:
+        s.close()
+
+
+def _quote_status(quote_id) -> str:
+    from database import session_factory
+    from models import Quote
+
+    s = session_factory()
+    try:
+        status = s.get(Quote, quote_id).status
+        return getattr(status, "value", status)
     finally:
         s.close()
 
@@ -113,9 +127,11 @@ def test_accepting_sent_quote_creates_order(client, login):
     assert _order_exists_for_quote(quote_id)
 
 
-def test_client_user_can_accept_quote(client, login):
+def test_client_user_can_accept_quote_on_own_request(client, login):
     tomorrow = _dt.date.today() + _dt.timedelta(days=7)
-    qr_id, quote_id = _seed_request_with_quote("sent", valid_until=tomorrow)
+    qr_id, quote_id = _seed_request_with_quote(
+        "sent", valid_until=tomorrow, owner_email="bob@test.local"
+    )
     login("bob@test.local")
     resp = client.post(
         f"/client/requests/{qr_id}/accept-quote",
@@ -125,9 +141,37 @@ def test_client_user_can_accept_quote(client, login):
     assert _order_exists_for_quote(quote_id)
 
 
-def test_client_user_can_refuse_quote(client, login):
+def test_client_user_cannot_accept_a_colleague_quote(client, login):
+    """Un client_user n'agit que sur les demandes
+    qu'il peut consulter."""
     tomorrow = _dt.date.today() + _dt.timedelta(days=7)
     qr_id, quote_id = _seed_request_with_quote("sent", valid_until=tomorrow)
+    login("bob@test.local")
+    resp = client.post(
+        f"/client/requests/{qr_id}/accept-quote",
+        data={"quote_id": str(quote_id)},
+    )
+    assert resp.status_code == 404
+    assert not _order_exists_for_quote(quote_id)
+
+
+def test_client_user_cannot_refuse_a_colleague_quote(client, login):
+    tomorrow = _dt.date.today() + _dt.timedelta(days=7)
+    qr_id, quote_id = _seed_request_with_quote("sent", valid_until=tomorrow)
+    login("bob@test.local")
+    resp = client.post(
+        f"/client/requests/{qr_id}/refuse-quote",
+        data={"quote_id": str(quote_id), "reason": "trop cher"},
+    )
+    assert resp.status_code == 404
+    assert _quote_status(quote_id) == "sent"
+
+
+def test_client_user_can_refuse_quote(client, login):
+    tomorrow = _dt.date.today() + _dt.timedelta(days=7)
+    qr_id, quote_id = _seed_request_with_quote(
+        "sent", valid_until=tomorrow, owner_email="bob@test.local"
+    )
     login("bob@test.local")
     resp = client.post(
         f"/client/requests/{qr_id}/refuse-quote",
