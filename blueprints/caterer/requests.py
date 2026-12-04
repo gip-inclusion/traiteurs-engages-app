@@ -72,6 +72,13 @@ def _order_revision_refused(db, quote_id):
     return redirect(url_for("caterer.order_detail", order_id=order_id))
 
 
+def _kept_as_draft(db, qr_id, message):
+    """Envoi refusé par le workflow : le devis reste en brouillon."""
+    db.commit()
+    flash(message, "info")
+    return redirect(url_for("caterer.request_detail", qr_id=qr_id))
+
+
 def _parse_line_dicts(raw: str) -> list[dict]:
     try:
         data = json.loads(raw or "[]")
@@ -342,21 +349,19 @@ def register(bp):
             except workflow.QuoteNotFound:
                 abort(404)
             except workflow.QuoteRequestClosed:
-                db.commit()
-                flash(
+                return _kept_as_draft(
+                    db,
+                    qr_id,
                     "Devis enregistre en brouillon. La demande a ete cloturee "
                     "avant l'envoi : trois autres traiteurs ont deja repondu.",
-                    "info",
                 )
-                return redirect(url_for("caterer.request_detail", qr_id=qr_id))
             except workflow.QuoteRequestNotOpen:
-                db.commit()
-                flash(
+                return _kept_as_draft(
+                    db,
+                    qr_id,
                     "Devis enregistre en brouillon. La demande n'accepte "
                     "plus de devis : un autre traiteur a deja ete retenu.",
-                    "info",
                 )
-                return redirect(url_for("caterer.request_detail", qr_id=qr_id))
             from services import email_triggers
 
             email_triggers.quote_received(db, quote=quote, caterer=caterer)
@@ -454,29 +459,26 @@ def register(bp):
             except workflow.QuoteNotFound:
                 abort(404)
             except workflow.QuoteRequestClosed:
-                db.commit()
-                flash(
+                return _kept_as_draft(
+                    db,
+                    qr_id,
                     "Devis mis a jour en brouillon. La demande a ete cloturee "
                     "avant l'envoi : trois autres traiteurs ont deja repondu.",
-                    "info",
                 )
-                return redirect(url_for("caterer.request_detail", qr_id=qr_id))
             except workflow.QuoteRequestNotOpen:
-                db.commit()
-                flash(
+                return _kept_as_draft(
+                    db,
+                    qr_id,
                     "Devis mis a jour en brouillon. La demande n'accepte "
                     "plus de devis : un autre traiteur a deja ete retenu.",
-                    "info",
                 )
-                return redirect(url_for("caterer.request_detail", qr_id=qr_id))
             except workflow.QuoteNotAvailable:
-                db.commit()
-                flash(
+                return _kept_as_draft(
+                    db,
+                    qr_id,
                     "Revision impossible : le devis initial a ete refuse "
                     "par le client entre temps. Vous ne pouvez plus l'envoyer.",
-                    "info",
                 )
-                return redirect(url_for("caterer.request_detail", qr_id=qr_id))
             except workflow.OrderRevisionNotAllowed:
                 return _order_revision_refused(db, quote.id)
             if quote.revises_order_id is not None:
@@ -579,21 +581,19 @@ def register(bp):
         except workflow.QuoteNotFound:
             abort(404)
         except workflow.QuoteRequestClosed:
-            db.commit()
-            flash(
+            return _kept_as_draft(
+                db,
+                qr_id,
                 "La demande a ete cloturee : trois autres traiteurs ont deja "
                 "envoye leur devis. Votre devis reste enregistre en brouillon.",
-                "info",
             )
-            return redirect(url_for("caterer.request_detail", qr_id=qr_id))
         except workflow.QuoteRequestNotOpen:
-            db.commit()
-            flash(
+            return _kept_as_draft(
+                db,
+                qr_id,
                 "La demande n'accepte plus de devis : un autre traiteur a "
                 "deja ete retenu. Votre devis reste enregistre en brouillon.",
-                "info",
             )
-            return redirect(url_for("caterer.request_detail", qr_id=qr_id))
         except workflow.OrderRevisionNotAllowed:
             return _order_revision_refused(db, q_id)
         db.commit()
