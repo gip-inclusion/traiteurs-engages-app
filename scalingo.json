@@ -66,6 +66,10 @@
     "S3_PUBLIC_URL": {
       "description": "Public base URL for uploaded files (e.g. https://bucket.s3.fr-par.scw.cloud)",
       "required": false
+    },
+    "SUPPORT_USER_EMAILS": {
+      "description": "Comma-separated super admin emails that any user may write to (support). Other super admins can only be answered in threads they opened.",
+      "required": false
     }
   },
   "formation": {

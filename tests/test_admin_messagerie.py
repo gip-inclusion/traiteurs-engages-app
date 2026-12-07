@@ -407,3 +407,49 @@ def test_client_cannot_address_a_non_support_super_admin(client, login):
             s.commit()
         finally:
             s.close()
+
+
+def test_empty_support_list_does_not_open_super_admins_to_cold_messages(
+    client, login, monkeypatch
+):
+    """Sans SUPPORT_USER_EMAILS, un client ne peut pas
+    écrire à un super_admin hors d'un fil que celui-ci a ouvert."""
+    import config
+    from database import session_factory
+
+    monkeypatch.setattr(config, "SUPPORT_USER_EMAILS", frozenset())
+    s = session_factory()
+    try:
+        admin_id = _user_id(s, "admin@test.local")
+    finally:
+        s.close()
+    try:
+        login("alice@test.local")
+        r = client.post(
+            "/api/messages",
+            json={"recipient_id": str(admin_id), "body": "Appelez le 01 23 45 67 89"},
+        )
+        assert r.status_code == 403, r.data
+    finally:
+        _wipe_messages()
+
+
+def test_listed_support_address_stays_reachable(client, login, monkeypatch):
+    import config
+    from database import session_factory
+
+    monkeypatch.setattr(config, "SUPPORT_USER_EMAILS", frozenset({"admin@test.local"}))
+    s = session_factory()
+    try:
+        admin_id = _user_id(s, "admin@test.local")
+    finally:
+        s.close()
+    try:
+        login("alice@test.local")
+        r = client.post(
+            "/api/messages",
+            json={"recipient_id": str(admin_id), "body": "Bonjour le support"},
+        )
+        assert r.status_code == 201, r.data
+    finally:
+        _wipe_messages()
