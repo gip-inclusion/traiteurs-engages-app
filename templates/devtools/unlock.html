@@ -2,9 +2,18 @@
 
 {% block title %}Switcher de comptes - Les Traiteurs Engag&#233;s{% endblock %}
 
+{# base.html shows `content` to a signed-in user and `public_content` to a
+   visitor: the card is rendered in both, or the page is blank when signed in. #}
+{% block content %}
+<div class="w-full max-w-md mx-auto my-12">
+  {{ self.unlock_card() }}
+</div>
+{% endblock %}
+
 {% block public_content %}
 <div class="min-h-screen flex items-center justify-center p-4 bg-cream-page">
   <div class="w-full max-w-md">
+    {% block unlock_card %}
     <div class="bg-white rounded-2xl p-8 shadow-sm border border-default">
       <h1 class="font-display text-2xl font-semibold text-text mb-1">Switcher de comptes</h1>
       <p class="text-sm mb-6 text-mute-soft">
@@ -22,6 +31,7 @@
         </button>
       </form>
     </div>
+    {% endblock %}
   </div>
 </div>
 {% endblock %}

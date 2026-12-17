@@ -153,7 +153,8 @@ def create_app():
     @app.context_processor
     def _inject_demo_state():
         return {
-            "dev_demo_mode": demo_mode and switch_unlocked(),
+            "dev_demo_mode": demo_mode,
+            "dev_switch_unlocked": demo_mode and switch_unlocked(),
             "dev_demo_accounts": DEMO_ACCOUNTS,
             "dev_switch_lockable": bool(settings.dev_switch_key),
         }
