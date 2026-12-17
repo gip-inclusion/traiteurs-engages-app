@@ -144,7 +144,7 @@ def create_app():
 
     demo_mode = os.getenv("ENABLE_DEMO_SEED") == "1"
     if demo_mode:
-        from blueprints.devtools import devtools_bp, DEMO_ACCOUNTS
+        from blueprints.devtools import DEMO_ACCOUNTS, devtools_bp, switch_unlocked
 
         app.register_blueprint(devtools_bp)
     else:
@@ -153,8 +153,9 @@ def create_app():
     @app.context_processor
     def _inject_demo_state():
         return {
-            "dev_demo_mode": demo_mode,
+            "dev_demo_mode": demo_mode and switch_unlocked(),
             "dev_demo_accounts": DEMO_ACCOUNTS,
+            "dev_switch_lockable": bool(settings.dev_switch_key),
         }
 
     @app.context_processor

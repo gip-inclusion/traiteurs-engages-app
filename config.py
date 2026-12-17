@@ -79,6 +79,12 @@ class Settings(BaseSettings):
 
     matomo_tag_manager_url: str | None = None
 
+    # Code qui déverrouille le switcher de comptes de démo (ENABLE_DEMO_SEED=1)
+    # pour un navigateur. Sans lui, le switcher reste ouvert : réservé au dev
+    # local. Tout environnement joignable de l'extérieur (staging) doit le
+    # définir.
+    dev_switch_key: SecretStr | None = None
+
     @field_validator(
         "stripe_secret_key",
         "stripe_publishable_key",
@@ -92,6 +98,7 @@ class Settings(BaseSettings):
         "s3_public_url",
         "brevo_api_key",
         "matomo_tag_manager_url",
+        "dev_switch_key",
         mode="before",
     )
     @classmethod

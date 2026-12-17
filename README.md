@@ -46,6 +46,10 @@ consume a gunicorn worker.
 Critical reminders for the prod environment on Scalingo:
 - `STRIPE_SECRET_KEY` is a **live** key (`sk_live_...`)
 - `ENABLE_DEMO_SEED` MUST be unset (no demo accounts in prod)
+- On staging, `ENABLE_DEMO_SEED=1` MUST come with `DEV_SWITCH_KEY`: the
+  demo account switcher logs in without a password, and the code locks it
+  until a browser enters it once at `/dev/unlock`. Changing the code
+  revokes every unlocked browser.
 - `ADMIN_INITIAL_PASSWORD` MUST be unset after first boot — manage admins
   via `scalingo run flask admin {create,reset-password,disable}`
 - `S3_*` MUST be set (Scalingo dynos are ephemeral; uploads need S3)
