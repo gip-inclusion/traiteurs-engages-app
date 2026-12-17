@@ -1,9 +1,10 @@
 """Switcher de comptes de démo, actif seulement avec ENABLE_DEMO_SEED=1.
 
 Il connecte sans mot de passe. Hors dev local, il est verrouillé par un
-code (DEV_SWITCH_KEY) : un navigateur le saisit une fois sur /dev/unlock et
-reçoit un cookie signé. Sans ce cookie, le switcher n'est pas affiché et ses
-routes répondent 404. Changer le code révoque tous les cookies émis.
+code (DEV_SWITCH_KEY) : le bouton du switcher demande ce code une fois (ou
+/dev/unlock), et le navigateur reçoit un cookie signé. Sans ce cookie, le
+switcher ne propose que la saisie du code et la bascule répond 404. Changer
+le code révoque tous les cookies émis.
 """
 
 from __future__ import annotations
@@ -105,6 +106,14 @@ def switch_unlocked() -> bool:
     return hmac.compare_digest(str(payload), _key_fingerprint(key))
 
 
+def _back_to():
+    """Page d'où vient le formulaire du switcher, si c'est un chemin local."""
+    target = request.form.get("next") or ""
+    if target.startswith("/") and not target.startswith("//") and "\\" not in target:
+        return target
+    return url_for("landing")
+
+
 @devtools_bp.route("/unlock", methods=["GET", "POST"])
 @limiter.limit("5 per minute", methods=["POST"])
 def unlock():
@@ -117,9 +126,11 @@ def unlock():
     submitted = request.form.get("code") or ""
     if not hmac.compare_digest(submitted.encode(), key.encode()):
         flash("Code incorrect.", "error")
+        if request.form.get("next"):
+            return redirect(_back_to())
         return render_template("devtools/unlock.html"), 403
 
-    resp = make_response(redirect(url_for("landing")))
+    resp = make_response(redirect(_back_to()))
     resp.set_cookie(
         UNLOCK_COOKIE,
         _serializer().dumps(_key_fingerprint(key)),
@@ -134,7 +145,7 @@ def unlock():
 
 @devtools_bp.route("/lock", methods=["POST"])
 def lock():
-    resp = make_response(redirect(url_for("landing")))
+    resp = make_response(redirect(_back_to()))
     resp.delete_cookie(UNLOCK_COOKIE)
     return resp
 
